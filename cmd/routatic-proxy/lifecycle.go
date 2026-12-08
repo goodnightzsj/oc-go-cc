@@ -9,11 +9,14 @@ import (
 	"github.com/routatic/proxy/internal/server"
 )
 
-// shutdownDrainBudget is how long a SIGTERM waits for in-flight requests. The
-// streaming total budget is ten minutes and the unit's TimeoutStopSec is 630s;
-// a five-second drain cut every generation longer than five seconds on each
-// restart, which is exactly the traffic those budgets exist for.
-const shutdownDrainBudget = 11 * time.Minute
+// shutdownDrainBudget is how long a SIGTERM waits for in-flight requests: the
+// streaming total budget (ten minutes) plus a minute of slack. It must stay
+// below the service unit's TimeoutStopSec (630s = 10.5 minutes) - a budget the
+// unit cuts short first would leave the drain unfinished on every stop, which
+// is the failure this replaced. A five-second drain used to cut every
+// generation longer than five seconds; when the unit's value changes, change
+// this with it.
+const shutdownDrainBudget = 9*time.Minute + 30*time.Second
 
 // Both listeners stop accepting work before either drain is awaited. The proxy
 // owns the database, but the dashboard also uses it until its handlers finish.

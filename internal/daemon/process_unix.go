@@ -60,8 +60,10 @@ func StopProcess(pid int, appName string) error {
 	}
 
 	// Wait for the process to exit. process.Wait only works for children.
-	// The wait matches the service unit's own stop budget: the proxy drains
-	// in-flight streams before it exits, and giving up after ten seconds
-	// reported a healthy shutdown as a failed stop.
+	// The wait must outlast the service unit's own stop budget (TimeoutStopSec,
+	// ten and a half minutes): the proxy drains in-flight streams before it
+	// exits, and giving up after ten seconds reported a healthy shutdown as a
+	// failed stop. The extra half minute covers the unit's own kill and the
+	// process teardown after it.
 	return waitForExit(pid, 11*time.Minute)
 }

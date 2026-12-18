@@ -60,6 +60,54 @@ const TRANSLATIONS = {
     'tab.analytics': 'Analytics',
     'tab.quota': 'Usage & Billing',
     'tab.settings': 'Settings',
+    'tab.fingerprint': 'Fingerprint',
+    'fp.title': 'Model fingerprint',
+    'fp.description': 'Ask a model for about 300 first-instinct integers and compare the reply against a reference bank. Tells apart which model actually answers, independent of what the id claims.',
+    'fp.bank.title': 'Reference bank',
+    'fp.bank.refresh': 'Check for updates',
+    'fp.bank.missing': 'No reference bank yet. It downloads automatically from the upstream package; use Check for updates to retry now.',
+    'fp.bank.loading': 'Loading bank…',
+    'fp.bank.rolling': 'Checking upstream…',
+    'fp.bank.updated': 'Updated',
+    'fp.bank.version': 'v{version} · {models} models',
+    'fp.bank.built': 'built {date}',
+    'fp.bank.checked': 'last checked {date}',
+    'fp.bank.error': 'Bank update failed: {err} (keeping the current files)',
+    'fp.model': 'Model',
+    'fp.model.none': 'No models available',
+    'fp.rounds': 'Rounds',
+    'fp.detect': 'Detect',
+    'fp.detecting': 'Detecting… {done}/{total} rounds',
+    'fp.detectFailed': 'Detection failed: {err}',
+    'fp.runStarted': 'Started. Each round sends three prompts; this takes a minute or two.',
+    'fp.note': 'Each round sends three prompts that ask the model to write 292–332 integers from 1 to 355 and costs one request per prompt (plus retries for invalid replies). Results are a closed-set ranking within the reference bank; a high confidence means "closest to this bank model", not proof of identity.',
+    'fp.empty.title': 'No detection yet',
+    'fp.empty.hint': 'Pick a model and press Detect. Three rounds give a calibrated confidence; one or two rounds only rank.',
+    'fp.headline.candidate': 'Closest model',
+    'fp.headline.confidence': 'Confidence (in bank)',
+    'fp.candidates.title': 'Candidates',
+    'fp.rounds.title': 'Rounds',
+    'fp.chip.consistent': 'Consistent across rounds',
+    'fp.chip.inconsistent': 'Rounds disagree',
+    'fp.chip.calibrated': 'Calibrated ranking',
+    'fp.chip.uncalibrated': 'Uncalibrated (rank only)',
+    'fp.chip.used': '{used} valid answers',
+    'fp.chip.requests': '{n} prompts sent',
+    'fp.chip.family': '{family} family',
+    'fp.chip.rounds': '{done}/{total} rounds',
+    'fp.conf.none': 'One or two valid answers only rank; confidence needs three valid answers in a round.',
+    'fp.conf.closed': 'Closed-set probability within the reference bank.',
+    'fp.round': 'Round {n}',
+    'fp.round.invalid': '{n}/{total} valid answers',
+    'fp.round.notScored': 'not scored',
+    'fp.round.partial': 'partial',
+    'fp.round.duration': '{s}s',
+    'fp.sample.complete': 'complete · {n} values',
+    'fp.sample.truncated': 'truncated · {n} values',
+    'fp.sample.error': 'failed: {err}',
+    'fp.round.noSamples': 'No valid samples in this round',
+    'fp.prediction': 'top candidate',
+    'fp.score': 'score',
     'quota.title': 'Usage & Billing',
     'quota.openSettings': 'Platform settings',
     'quota.sourceDetails': 'Source details',
@@ -740,6 +788,54 @@ const TRANSLATIONS = {
     'tab.history': '历史请求',
     'tab.fallback': '降级策略',
     'tab.settings': '设置',
+    'tab.fingerprint': '模型指纹',
+    'fp.title': '模型指纹',
+    'fp.description': '让模型凭第一反应写出约 300 个 1–355 的整数，把回答与参考库比对，判断实际应答的是哪个模型，而不是只看模型 id。',
+    'fp.bank.title': '参考库',
+    'fp.bank.refresh': '检查更新',
+    'fp.bank.missing': '参考库尚未下载。它会自动从上游包下载；也可点“检查更新”立即重试。',
+    'fp.bank.loading': '正在加载参考库…',
+    'fp.bank.rolling': '正在检查上游…',
+    'fp.bank.updated': '更新于',
+    'fp.bank.version': 'v{version} · {models} 个模型',
+    'fp.bank.built': '构建于 {date}',
+    'fp.bank.checked': '上次检查 {date}',
+    'fp.bank.error': '参考库更新失败：{err}（保留现有文件）',
+    'fp.model': '模型',
+    'fp.model.none': '没有可用模型',
+    'fp.rounds': '轮数',
+    'fp.detect': '开始检测',
+    'fp.detecting': '检测中… {done}/{total} 轮',
+    'fp.detectFailed': '检测失败：{err}',
+    'fp.runStarted': '已开始。每轮发送三条提示，大约需要一两分钟。',
+    'fp.note': '每轮发送三条提示，要求模型写出 292–332 个 1–355 的整数，每条消耗一次请求（无效回答会重试）。结果是在参考库内的闭集排名；置信度高只表示“最接近该库内模型”，不是身份证明。',
+    'fp.empty.title': '还没有检测结果',
+    'fp.empty.hint': '选择一个模型并点击“开始检测”。三轮可给出校准置信度；一两轮只排名。',
+    'fp.headline.candidate': '最接近的模型',
+    'fp.headline.confidence': '置信度（库内）',
+    'fp.candidates.title': '候选模型',
+    'fp.rounds.title': '各轮结果',
+    'fp.chip.consistent': '多轮一致',
+    'fp.chip.inconsistent': '各轮不一致',
+    'fp.chip.calibrated': '校准排名',
+    'fp.chip.uncalibrated': '未校准（仅排名）',
+    'fp.chip.used': '{used} 条有效回答',
+    'fp.chip.requests': '{n} 次请求',
+    'fp.chip.family': '{family} 家族',
+    'fp.chip.rounds': '{done}/{total} 轮',
+    'fp.conf.none': '只有一两条有效回答时只能排名；置信度需要一轮内三条有效回答。',
+    'fp.conf.closed': '参考库内闭集概率。',
+    'fp.round': '第 {n} 轮',
+    'fp.round.invalid': '{n}/{total} 条有效',
+    'fp.round.notScored': '未评分',
+    'fp.round.partial': '部分',
+    'fp.round.duration': '{s}s',
+    'fp.sample.complete': '完整 · {n} 个值',
+    'fp.sample.truncated': '已截断 · {n} 个值',
+    'fp.sample.error': '失败：{err}',
+    'fp.round.noSamples': '本轮没有有效样本',
+    'fp.prediction': '第一候选',
+    'fp.score': '分数',
     'tab.analytics': '用量分析',
     'tab.quota': '用量与账单',
     'quota.title': '用量与账单',
@@ -1464,6 +1560,8 @@ function toggleLanguage() {
   QuotaModule.render();
   QuotaModule.renderLocalUsage();
   FallbackModule.renderChain();
+  FingerprintModule.renderBank();
+  FingerprintModule.render();
   updateConfigChangeCount();
   loadChannelCatalog();
   // The channel filter's own labels are translated text, so a language switch
@@ -2414,6 +2512,7 @@ function refreshVisibleTab() {
   if (activeTab === 'overview') return refreshOverviewUsage();
   if (activeTab === 'performance') return PerfModule.refresh();
   if (activeTab === 'analytics') return AnalyticsModule.load();
+  if (activeTab === 'fingerprint') return FingerprintModule.loadStatus();
   if (activeTab === 'quota') {
     // The account cache throttles itself, so opening the tab loads now instead
     // of showing placeholders until the next 3s poll.
@@ -6814,7 +6913,348 @@ const TestModule = {
 document.addEventListener('DOMContentLoaded', () => {
   TestModule.init();
   CatalogModule.init();
+  FingerprintModule.init();
 });
+
+
+/* ── Model fingerprint tab ────────────────────────────────────────── */
+// Detection asks a model for a few hundred first-instinct integers and scores
+// the reply against the reference bank. The backend owns the bank files and
+// the job; this module only drives the form, polls the job, and renders the
+// ranking. A run costs real requests, so the Detect button is disabled while
+// a run for the selected model is in flight.
+const FingerprintModule = {
+  status: null,
+  models: [],
+  current: null,
+  pollTimer: null,
+  pollModel: null,
+  initialized: false,
+
+  init() {
+    if (this.initialized) return;
+    if (!document.getElementById('tab-fingerprint')) return;
+    this.initialized = true;
+    document.getElementById('btn-fp-refresh')?.addEventListener('click', () => this.refreshBank());
+    document.getElementById('btn-fp-detect')?.addEventListener('click', () => this.start());
+    document.getElementById('fp-model')?.addEventListener('change', () => {
+      this.stopPolling();
+      this.current = null;
+      this.render();
+      this.resumeForSelected();
+    });
+    this.loadStatus();
+    this.loadModels();
+  },
+
+  async loadStatus() {
+    try {
+      const st = await fetchJSON('/api/fingerprint/status');
+      this.status = st;
+      this.renderBank();
+      if (st.recent) {
+        const rec = st.recent.find(r => r.model === this.selectedModel());
+        if (rec && !this.current) { this.current = rec; this.render(); }
+      }
+    } catch (e) {
+      this.status = { error: String(e && e.message || e) };
+      this.renderBank();
+    }
+  },
+
+  async loadModels() {
+    const select = document.getElementById('fp-model');
+    if (!select) return;
+    try {
+      // The default listing is the proxy's own /v1/models answer: the exact
+      // wire ids a client may request (e.g. "global:deepseek-v4.1-flash"), not
+      // the catalog display names or platform-prefixed keys the scope=all
+      // listing returns.
+      const listing = await fetchJSON('/api/catalog/models');
+      const rows = (listing.models || listing.data || []).map(m => typeof m === 'string' ? {id: m} : m);
+      const ids = [...new Set(rows.map(m => m.id).filter(Boolean))].sort();
+      this.models = ids;
+      const prev = select.value;
+      select.innerHTML = '';
+      if (!ids.length) {
+        const o = document.createElement('option');
+        o.value = ''; o.textContent = t('fp.model.none'); select.appendChild(o);
+      }
+      for (const id of ids) {
+        const o = document.createElement('option');
+        o.value = id; o.textContent = id; select.appendChild(o);
+      }
+      if (prev && ids.includes(prev)) select.value = prev;
+      this.resumeForSelected();
+    } catch (e) {
+      this.models = [];
+    }
+  },
+
+  selectedModel() {
+    return document.getElementById('fp-model')?.value || '';
+  },
+
+  selectedRounds() {
+    return Number(document.getElementById('fp-rounds')?.value || 3);
+  },
+
+  async resumeForSelected() {
+    const model = this.selectedModel();
+    if (!model) return;
+    try {
+      const rec = await fetchJSON('/api/fingerprint/result?model=' + encodeURIComponent(model));
+      if (this.selectedModel() !== model) return;
+      this.current = rec;
+      this.render();
+      if (rec && rec.status === 'running') this.startPolling(model);
+    } catch (_) { /* no result for this model yet */ }
+  },
+
+  async refreshBank() {
+    const btn = document.getElementById('btn-fp-refresh');
+    const hint = document.getElementById('fp-bank-sub');
+    if (btn) btn.disabled = true;
+    if (hint) hint.textContent = t('fp.bank.rolling');
+    try {
+      const st = await fetch('/api/fingerprint/refresh', { method: 'POST' });
+      const body = await st.json().catch(() => ({}));
+      if (!st.ok) {
+        this.status = Object.assign({}, body.state || this.status || {}, { last_error: body.error || ('HTTP ' + st.status) });
+      } else {
+        this.status = body;
+      }
+    } catch (e) {
+      this.status = Object.assign({}, this.status || {}, { last_error: String(e && e.message || e) });
+    }
+    if (btn) btn.disabled = false;
+    this.renderBank();
+  },
+
+  async start() {
+    const model = this.selectedModel();
+    if (!model) return;
+    const rounds = this.selectedRounds();
+    const btn = document.getElementById('btn-fp-detect');
+    const hint = document.getElementById('fp-run-hint');
+    if (btn) btn.disabled = true;
+    if (hint) hint.textContent = t('fp.runStarted');
+    try {
+      const rec = await fetchJSON('/api/fingerprint/detect', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ model, rounds }),
+      });
+      this.current = rec;
+      this.render();
+      if (rec && rec.status === 'running') this.startPolling(model);
+    } catch (e) {
+      if (hint) hint.textContent = t('fp.detectFailed').replace('{err}', String(e && e.message || e));
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  startPolling(model) {
+    this.stopPolling();
+    this.pollModel = model;
+    this.pollTimer = setInterval(async () => {
+      try {
+        const rec = await fetchJSON('/api/fingerprint/result?model=' + encodeURIComponent(model));
+        if (this.selectedModel() !== model) { this.stopPolling(); return; }
+        this.current = rec;
+        this.render();
+        if (!rec || rec.status !== 'running') { this.stopPolling(); this.render(); }
+      } catch (_) {
+        this.stopPolling();
+      }
+    }, 1500);
+  },
+
+  stopPolling() {
+    if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
+    this.pollModel = null;
+  },
+
+  renderBank() {
+    const st = this.status || {};
+    const dot = document.getElementById('fp-bank-dot');
+    const sub = document.getElementById('fp-bank-sub');
+    const meta = document.getElementById('fp-bank-meta');
+    const err = document.getElementById('fp-bank-error');
+    if (!dot || !sub) return;
+    dot.className = 'fp-bank-dot ' + (st.installed ? 'ok' : 'missing');
+    const parts = [];
+    if (st.installed) {
+      parts.push(t('fp.bank.version').replace('{version}', st.version || '?').replace('{models}', st.models ?? '?'));
+      if (st.built_at) parts.push(t('fp.bank.built').replace('{date}', this.fmtDate(st.built_at)));
+      if (st.downloaded_at) parts.push(t('fp.bank.checked').replace('{date}', this.fmtDate(st.downloaded_at)));
+    } else {
+      parts.push(t('fp.bank.missing'));
+    }
+    sub.textContent = parts.join(' · ');
+    if (meta) meta.textContent = st.model_count ? '' : '';
+    if (err) {
+      if (st.last_error) { err.hidden = false; err.textContent = t('fp.bank.error').replace('{err}', st.last_error); }
+      else { err.hidden = true; err.textContent = ''; }
+    }
+  },
+
+  fmtDate(value) {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    try { return d.toLocaleString(localeTag(), { dateStyle: 'medium', timeStyle: 'short' }); }
+    catch (_) { return d.toISOString(); }
+  },
+
+  fmtPct(p) {
+    if (p == null || Number.isNaN(p)) return '—';
+    return (p * 100).toFixed(1) + '%';
+  },
+
+  render() {
+    const rec = this.current;
+    const empty = document.getElementById('fp-empty');
+    const result = document.getElementById('fp-result');
+    const btn = document.getElementById('btn-fp-detect');
+    const hint = document.getElementById('fp-run-hint');
+    if (!empty || !result) return;
+    if (!rec || (!rec.report && rec.status !== 'running' && rec.status !== 'error')) {
+      empty.hidden = false; result.hidden = true;
+      if (btn) btn.disabled = false;
+      return;
+    }
+    empty.hidden = true; result.hidden = false;
+    const report = rec.report || {};
+    const rounds = report.rounds || [];
+    const totalRounds = report.requested_rounds || rounds.length;
+    const running = rec.status === 'running';
+    if (btn) btn.disabled = running;
+    if (hint) {
+      hint.textContent = running
+        ? t('fp.detecting').replace('{done}', String(rounds.length)).replace('{total}', String(totalRounds || '?'))
+        : '';
+    }
+    if (rec.status === 'error' && rec.error) {
+      hint.textContent = t('fp.detectFailed').replace('{err}', rec.error);
+    }
+
+    // Headline from the latest scored round (or the report summary when done).
+    const scored = rounds.filter(rd => rd.analysis && rd.analysis.results && rd.analysis.results.length);
+    const last = scored.length ? scored[scored.length - 1].analysis : null;
+    const summary = report.top_model ? report : null;
+    const headline = summary
+      ? { model: summary.top_model, confidence: summary.top_confidence, consistent: summary.top_consistent, analysis: last, scored: scored.length, total: rounds.length }
+      : (last ? { model: last.prediction, confidence: last.probability, consistent: scored.length === rounds.length, analysis: last, scored: scored.length, total: rounds.length } : null);
+
+    const cand = document.getElementById('fp-candidate');
+    const candSub = document.getElementById('fp-candidate-sub');
+    const confVal = document.getElementById('fp-confidence');
+    const confBar = document.getElementById('fp-confidence-bar');
+    const confNote = document.getElementById('fp-confidence-note');
+    if (!headline) {
+      cand.textContent = running ? '…' : '—';
+      candSub.innerHTML = '';
+      confVal.textContent = '—';
+      if (confBar) confBar.style.width = '0%';
+      if (confNote) confNote.textContent = '';
+    } else {
+      cand.textContent = headline.model;
+      const fam = headline.analysis?.family_prediction_name || '';
+      candSub.innerHTML = [
+        fam ? `<span>${escapeHtml(t('fp.chip.family').replace('{family}', fam))}</span>` : '',
+        `<span>${escapeHtml(t('fp.chip.rounds').replace('{done}', String(headline.scored)).replace('{total}', String(headline.total)))}</span>`,
+      ].join('');
+      const conf = headline.confidence;
+      confVal.textContent = this.fmtPct(conf);
+      if (confBar) confBar.style.width = Math.max(0, Math.min(100, (Number(conf) || 0) * 100)) + '%';
+      if (confNote) confNote.textContent = conf == null ? t('fp.conf.none') : t('fp.conf.closed');
+    }
+
+    // Chips
+    const chips = document.getElementById('fp-meta-chips');
+    if (chips) {
+      const chip = [];
+      if (headline) {
+        if (scored.length > 1) {
+          chip.push(headline.consistent
+            ? `<span class="fp-chip good">${escapeHtml(t('fp.chip.consistent'))}</span>`
+            : `<span class="fp-chip warn">${escapeHtml(t('fp.chip.inconsistent'))}</span>`);
+        }
+        const status = last?.probability_status;
+        if (status === 'reference_calibrated') chip.push(`<span class="fp-chip good">${escapeHtml(t('fp.chip.calibrated'))}</span>`);
+        else if (status) chip.push(`<span class="fp-chip warn">${escapeHtml(t('fp.chip.uncalibrated'))}</span>`);
+        if (last) chip.push(`<span class="fp-chip">${escapeHtml(t('fp.chip.used').replace('{used}', String(last.used_outputs ?? 0)))}</span>`);
+      }
+      let prompts = 0;
+      for (const rd of rounds) prompts += (rd.samples || []).length;
+      chip.push(`<span class="fp-chip">${escapeHtml(t('fp.chip.requests').replace('{n}', String(prompts)))}</span>`);
+      chip.push(`<span class="fp-chip">${escapeHtml(t('fp.chip.rounds').replace('{done}', String(rounds.length)).replace('{total}', String(totalRounds || '?')))}</span>`);
+      chips.innerHTML = chip.join('');
+    }
+
+    // Candidates from last scored round
+    const list = document.getElementById('fp-candidates');
+    if (list) {
+      if (!last || !last.results) {
+        list.innerHTML = `<li class="fp-round-err">${escapeHtml(running ? '' : (rec.error || last?.evidence?.reason || ''))}</li>`;
+      } else {
+        const maxScore = Math.max(...last.results.map(r => r.score), 1e-9);
+        list.innerHTML = last.results.slice(0, 8).map((c, i) => {
+          const prob = c.probability == null ? null : c.probability;
+          const width = prob == null ? Math.max(4, Math.min(100, (c.score - Math.min(...last.results.map(r => r.score))) / Math.max(1e-9, maxScore - Math.min(...last.results.map(r => r.score))) * 100)) : Math.min(100, prob * 100);
+          return `<li class="fp-candidate-row">
+            <span class="fp-rank">${i + 1}</span>
+            <span class="fp-model-name" title="${escapeHtml(c.model)}">${escapeHtml(c.display_name || c.model)}${c.family_name ? `<span class="fp-model-family">${escapeHtml(c.family_name)}</span>` : ''}</span>
+            <span class="fp-prob-track" aria-hidden="true"><span style="width:${width.toFixed(1)}%"></span></span>
+            <span class="fp-prob-value ${prob == null ? 'muted' : ''}">${prob == null ? c.score.toFixed(2) : this.fmtPct(prob)}</span>
+          </li>`;
+        }).join('');
+      }
+    }
+
+    // Rounds list
+    const roundsList = document.getElementById('fp-rounds-list');
+    if (roundsList) {
+      const openKey = roundsList.querySelector('.fp-round.open')?.dataset.round || '';
+      roundsList.innerHTML = rounds.map(rd => {
+        const an = rd.analysis;
+        const samples = rd.samples || [];
+        const okCount = samples.filter(s => s.state === 'complete' || s.state === 'truncated').length;
+        const pred = an ? `${an.prediction || '—'}` : (rd.error || '');
+        const conf = an && an.probability != null ? this.fmtPct(an.probability) : (an ? t('fp.round.' + (an.decision || 'partial')).replace('{n}', String(an.used_outputs ?? 0)).replace('{total}', String(samples.length)) : '');
+        const dur = rd.finishedAt && rd.startedAt ? Math.max(0, Math.round((rd.finishedAt - rd.startedAt) / 1000)) : null;
+        const samplesHtml = samples.map(s => {
+          if (s.state === 'complete' || s.state === 'truncated') {
+            return `<span class="fp-sample ok">${escapeHtml(t('fp.sample.' + s.state).replace('{n}', String(s.count ?? 0)))}</span>`;
+          }
+          return `<span class="fp-sample bad" title="${escapeHtml(s.error || '')}">${escapeHtml(t('fp.sample.error').replace('{err}', s.error || 'error'))}</span>`;
+        }).join('');
+        const top = an && an.results ? an.results.slice(0, 4).map(c => `<span>${escapeHtml(c.display_name || c.model)} <strong>${c.probability == null ? c.score.toFixed(2) : this.fmtPct(c.probability)}</strong></span>`).join('') : '';
+        return `<div class="fp-round${openKey === String(rd.index) ? ' open' : ''}" data-round="${rd.index}">
+          <button type="button" class="fp-round-head" aria-expanded="${openKey === String(rd.index)}">
+            <span class="fp-round-index">${escapeHtml(t('fp.round').replace('{n}', String(rd.index)))}</span>
+            <span class="fp-round-pred">${pred ? escapeHtml(t('fp.prediction')) + ': ' + escapeHtml(pred) : escapeHtml(rd.error || '…')}</span>
+            <span class="fp-round-conf">${escapeHtml(conf)}${dur != null ? ' · ' + escapeHtml(t('fp.round.duration').replace('{s}', String(dur))) : ''}</span>
+            <svg class="fp-round-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <div class="fp-round-body">
+            <div class="fp-sample-row">${samplesHtml || escapeHtml(t('fp.round.noSamples'))}</div>
+            ${rd.error ? `<div class="fp-round-err">${escapeHtml(rd.error)}</div>` : ''}
+            ${top ? `<div class="fp-round-top">${top}</div>` : ''}
+          </div>
+        </div>`;
+      }).join('');
+      roundsList.querySelectorAll('.fp-round-head').forEach(head => {
+        head.addEventListener('click', () => {
+          const row = head.closest('.fp-round');
+          const open = row.classList.toggle('open');
+          head.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+      });
+    }
+  },
+};
 
 /* ── Analytics Tab (minimal, vanilla JS + SVG/CSS) ─────────────── */
 const PRICE_CACHE_TTL_MS = 60000;

@@ -33,6 +33,7 @@
       <button type="button" class="tab" data-tab="performance" id="nav-performance" aria-controls="tab-performance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span data-i18n="tab.performance">Performance</span></button>
       <button type="button" class="tab" data-tab="fallback" id="nav-fallback" aria-controls="tab-fallback"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/><path d="M6 7v10M6 10h7a5 5 0 0 1 5 5v2"/></svg><span data-i18n="tab.fallback">Fallback</span></button>
       <button type="button" class="tab" data-tab="analytics" id="nav-analytics" aria-controls="tab-analytics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v17h17M9 15v-4M14 15V6M19 15v-7"/></svg><span data-i18n="tab.analytics">Analytics</span></button>
+      <button type="button" class="tab" data-tab="fingerprint" id="nav-fingerprint" aria-controls="tab-fingerprint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 0 1 14 0M8 12a4 4 0 0 1 8 0M11 12a1 1 0 0 1 2 0v3M6.5 16a8.5 8.5 0 0 0 11 0"/></svg><span data-i18n="tab.fingerprint">Fingerprint</span></button>
       <span class="nav-section-label" data-i18n="shell.management">Management</span>
       <button type="button" class="tab" data-tab="quota" id="nav-quota" aria-controls="tab-quota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/></svg><span data-i18n="tab.quota">Usage &amp; Billing</span></button>
       <button type="button" class="tab" data-tab="settings" id="nav-settings" aria-controls="tab-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg><span data-i18n="tab.settings">Settings</span></button>
@@ -1062,6 +1063,81 @@
     <div class="mt-4 text-xs text-[#98989d]">
       <div class="px-3.5 py-2.5 bg-[#2c2c2e] border border-[#48484a] rounded text-xs" id="port-info">Listening port: --</div>
     </div>
+    </div>
+  </div>
+
+  <!-- Fingerprint Tab -->
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-fingerprint">
+    <div class="page-shell fp-page">
+      <div class="page-heading fp-heading">
+        <div>
+          <h1 data-i18n="fp.title">Model fingerprint</h1>
+          <p class="page-meta" data-i18n="fp.description">Ask a model for about 300 first-instinct integers and compare the reply against a reference bank. Tells apart which model actually answers, independent of what the id claims.</p>
+        </div>
+        <div class="page-updated"><span class="page-meta" id="fp-bank-meta"></span></div>
+      </div>
+
+      <section class="fp-bank-card" aria-labelledby="fp-bank-title">
+        <div class="fp-bank-main">
+          <span class="fp-bank-dot" id="fp-bank-dot" aria-hidden="true"></span>
+          <div>
+            <div class="fp-bank-title" id="fp-bank-title" data-i18n="fp.bank.title">Reference bank</div>
+            <div class="fp-bank-sub page-meta" id="fp-bank-sub"></div>
+          </div>
+        </div>
+        <div class="fp-bank-actions">
+          <button type="button" class="btn btn-small" id="btn-fp-refresh" data-i18n="fp.bank.refresh">Check for updates</button>
+        </div>
+      </section>
+      <p class="page-meta fp-bank-error" id="fp-bank-error" hidden role="alert"></p>
+
+      <div class="page-toolbar fp-toolbar">
+        <label for="fp-model" data-i18n="fp.model">Model</label>
+        <select class="filter-select fp-model-select" id="fp-model" aria-label="Model"></select>
+        <label for="fp-rounds" data-i18n="fp.rounds">Rounds</label>
+        <select class="filter-select" id="fp-rounds" aria-label="Rounds">
+          <option value="1">1</option>
+          <option value="3" selected>3</option>
+          <option value="5">5</option>
+        </select>
+        <button type="button" class="btn btn-primary btn-small fp-run-btn" id="btn-fp-detect" data-i18n="fp.detect">Detect</button>
+        <span class="page-meta fp-run-hint" id="fp-run-hint" aria-live="polite"></span>
+      </div>
+
+      <p class="page-meta fp-note" data-i18n="fp.note">Each round sends three prompts that ask the model to write 292–332 integers from 1 to 355 and costs one request per prompt (plus retries for invalid replies). Results are a closed-set ranking within the reference bank; a high confidence means "closest to this bank model", not proof of identity.</p>
+
+      <div id="fp-empty" class="empty-state ledger-empty fp-empty">
+        <strong data-i18n="fp.empty.title">No detection yet</strong>
+        <p class="empty-state-note" data-i18n="fp.empty.hint">Pick a model and press Detect. Three rounds give a calibrated confidence; one or two rounds only rank.</p>
+      </div>
+
+      <div id="fp-result" hidden>
+        <section class="fp-headline">
+          <div class="fp-headline-main">
+            <div class="fp-eyebrow" data-i18n="fp.headline.candidate">Closest model</div>
+            <div class="fp-candidate" id="fp-candidate">--</div>
+            <div class="fp-candidate-sub" id="fp-candidate-sub"></div>
+          </div>
+          <div class="fp-conf">
+            <div class="fp-conf-label" data-i18n="fp.headline.confidence">Confidence (in bank)</div>
+            <div class="fp-conf-value" id="fp-confidence">--</div>
+            <div class="fp-conf-bar"><span id="fp-confidence-bar"></span></div>
+            <div class="fp-conf-note" id="fp-confidence-note"></div>
+          </div>
+        </section>
+
+        <div class="fp-meta-chips" id="fp-meta-chips"></div>
+
+        <section class="fp-section">
+          <div class="section-heading" data-i18n="fp.candidates.title">Candidates</div>
+          <ol class="fp-candidates" id="fp-candidates"></ol>
+        </section>
+
+        <section class="fp-section">
+          <div class="section-heading" data-i18n="fp.rounds.title">Rounds</div>
+          <div class="fp-rounds" id="fp-rounds-list"></div>
+        </section>
+      </div>
     </div>
   </div>
   </main>

@@ -102,6 +102,10 @@ type Server struct {
 	channelDiagnostics func() provider.ChannelDiagnosticsSnapshot
 
 	storage *storage.Database
+
+	// Model fingerprint detection state (bank files + running detections).
+	fpOnce sync.Once
+	fp     *fingerprintState
 }
 
 // Options configures the GUI server.
@@ -236,6 +240,11 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	mux.HandleFunc("/api/quota", s.handleQuota)
 	mux.HandleFunc("/api/sites", s.handleSites)
 	mux.HandleFunc("/api/test/send", s.handleTestSend)
+	mux.HandleFunc("/api/fingerprint/status", s.handleFingerprintStatus)
+	mux.HandleFunc("/api/fingerprint/refresh", s.handleFingerprintRefresh)
+	mux.HandleFunc("/api/fingerprint/detect", s.handleFingerprintDetect)
+	mux.HandleFunc("/api/fingerprint/result", s.handleFingerprintResult)
+	mux.HandleFunc("/api/fingerprint/bank", s.handleFingerprintBank)
 
 	// New endpoints for advanced GUI features
 
@@ -290,6 +299,11 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 		go func() {
 			defer workers.Done()
 			s.channelLoop(limitsCtx)
+		}()
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			s.fingerprintLoop(limitsCtx)
 		}()
 		s.limitsLoop(limitsCtx)
 		workers.Wait()

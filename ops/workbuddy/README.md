@@ -74,6 +74,16 @@ SG补丁已在`5373578`基线上通过Linux隔离与托管两轮vet/race/build�
 
 `state/runs/update.*` 保留候选源码、输入补丁、命令日志、新/旧二进制和 manifest，`state/cache/` 默认持久化 Go 构建与模块缓存，跨次升级复用。run 目录按上面的保留策略自动清理；`state/cache/` 不清理，需按备份策略处理已确认不再需要的缓存。
 
+2026-12-09 补丁重建（基线 `eb900ff`，上游 10-23 之后新增 uTLS ClientHello 复刻与内置代理池）。补丁 11 文件，闸门测试同步改名重写：
+
+- **Resin 中继改为 `Transport.Proxy` 函数**：旧补丁整只替换 Transport，会把上游的 TLS 指纹与请求头重排一起丢掉；现在只设 `Proxy`，指纹与头序保留（`cmd/server:TestResinProxyPerAccountIdentity`）。
+- **必须落到按凭据派生的连接池**：chat 走 `connpools` 从基座 Clone 的 Transport。上一版只在基座上设 Proxy，派生池沿用的是基座当时的 `Proxy` 字段——所有 chat 请求实际直连，中继形同虚设（线上证实：基座挂着 Proxy、chat 连接仍直出）。新增 `upstream.Client.ApplyBase()`，装配期把 Proxy 与拨号闭包推进已存在的派生池；守卫用例先取一条派生池再安装中继，去掉 `ApplyBase` 即红。
+- `resin` 加入 `restartRequiredFields`：它只在装配期生效，面板保存后不重启不会热改。
+- **修正 `OfficialJA4` 的 c 段**：FoxIO 规范要求扩展升序 + `_` + 签名算法**发送顺序**；测试原先把签名算法也排序，于是常量 `b76c5ee2507d` 只在排序后才对得上，等于没守住顺序。按抓包的实际顺序计算应为 `78e6aca7449b`，`tls.peet.ws` 对同一 ClientHello 回显的也是这个值。常量与测试同步改正，负向验证：把测试改回排序即失败。
+- 上游测试侧修复并入补丁：`TestRunCatchesUpMissedSlots` 改为等 `Run` 真正退出再放开全局（原来 cancel 返回后测试就返回，滞留的 Run 与后续用例改 `wakeupGraceDelay`/`time.Local` 竞争，-race 随机报在 `TestWaitSlotFiresAtWallclock`）；`TestMissedSlotsIsHostTimezoneIndependent` 改为 `TZ=UTC` 子进程，不再写进程级 `time.Local`；`TestHeadKeepaliveTicksUntilFirstFrame` 首帧延迟/心跳间隔由 60ms/10ms 放宽到 200ms/20ms（共享 runner 上一次调度抖动就只落一个节拍）。
+- `internal/auth/expires_test.go` 的到期常量上游已改为相对当前时间，无需再补。
+- 门禁实测（`eb900ff` + 本补丁，Go 1.27.3，4 核）：`vet` 全绿；`test -race ./...` 连续多轮全绿；未复现的一次 `internal/panel` 180s 超时现场是 `TestTaskSweepSkipsGatedAccounts` 在 `panel.New` 注册 340 条路由、其余 goroutine 均在正常等待，属整体 3 分钟预算紧张而非死锁。`TestGatewayReusesUpstreamConnection` 在并发跑其他套件时偶发，单跑稳定。
+
 ## 面板内置更新与托管更新的统一方案
 
 以下对比依据上游 `9f70e00` 的 `internal/updater`，两者的“最新”不是同一个值。
@@ -113,3 +123,9 @@ bash ops/workbuddy/update.test.sh
 缺少 Linux 工具时测试退出77，不能当通过。`WB2A_TEST_PORTABLE=1 bash ops/workbuddy/update.test.sh` 只提供本地功能诊断，显式跳过 native flock/timeout，不能替代 Linux 门禁。测试产物保留在打印的独立临时目录。
 
 CI与共享release validate现显式运行 `WB2A_TEST_PORTABLE=0 bash ops/workbuddy/update.test.sh`，位于delivery故障测试之后。实际workflow命令经隔离夹具验证：外部portable=1不能弱化门禁，0/23/77逐一传播；本地macOS的native退出77与portable通过分别记录，不代表GitHub或Linux已运行成功。
+
+2026-12-19 补丁重建（基线 `9577125`，上游 12-11 之后前进 101 个提交）。新补丁 sha256 `b10cc12a24d6a4066efc2a710c2527b173eee05c044212392e42aa820bbd36eb`（9 文件 376+），旧补丁备份 `local.patch.bak-2196a275-20261218T220614Z`。
+
+- 冲突两处：`cmd/server/main.go`（`restartRequiredFields` 里 `changed("resin")` 的锚点被上游的 `upstream.model_idle_timeout_seconds` 等新行挪位）与 `internal/scheduler/scheduler_test.go`（上游新增 `os`/`path/filepath`/`sync` import 及 PR #361 的余额分档测试）。两处都按新上游重新锚定，其余 7 文件原样应用。
+- `update.sh`：测试门禁从 `test -race ./... -timeout=180s` 改为 `test -race -p 2 ./... -timeout=900s`，`BUILD_TIMEOUT` 默认 900 → 1800。原因：上游新增 credithist/panel 账本测试在 4 核机上 -race 单包要 240–540s（满载时），180s 必超时；全并发会把 conn-reuse 类测试挤成偶发失败。
+- 说明：12-11 至 12-18 期间 update.sh 每小时在 `git apply` 处失败（61 次），线上一直是 0d040ef，服务本身未受影响。

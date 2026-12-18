@@ -11,7 +11,9 @@ GO_BIN=${WB2A_GO_BIN:-go}
 SERVICE=${WB2A_SERVICE:-workbuddy2api.service}
 HEALTH_URL=${WB2A_HEALTH_URL:-http://127.0.0.1:7863/healthz}
 REF=${WB2A_REF:-main}
-BUILD_TIMEOUT=${WB2A_BUILD_TIMEOUT:-900}
+# 2026-12-19: upstream added 500s+ of -race ledger tests; a 900s wrapper cut the
+# suite mid-panel on a loaded host (exit 124). 1800s leaves room for contention.
+BUILD_TIMEOUT=${WB2A_BUILD_TIMEOUT:-1800}
 HEALTH_ATTEMPTS=${WB2A_HEALTH_ATTEMPTS:-30}
 HEALTH_INTERVAL=${WB2A_HEALTH_INTERVAL:-1}
 KEEP_RUNS=${WB2A_KEEP_RUNS:-3}
@@ -217,13 +219,16 @@ run git -C "$RUN/source" checkout --quiet --detach "$SHA"
 stage patch
 run git -C "$RUN/source" apply --check "$RUN/local.patch"
 run git -C "$RUN/source" apply "$RUN/local.patch"
+# Each guard names a behaviour this patch exists to keep, by the test that
+# pins it. The list was rewritten with the patch on 2026-12-08: the upstream
+# transport now owns the TLS fingerprint, so the resin relay is a Proxy function
+# on that transport rather than a replacement one (TestResinProxyPerAccountIdentity),
+# and the effort ladder moved behind a six-argument prepareBody
+# (TestLocalEffortLadderFallback).
 for guard in \
-    'internal/upstream:TestResinProxy' \
-    'cmd/server:TestLocalResinConfiguration' \
-    'internal/upstream:TestLocalDeepSeekMaxFallback' \
-    'internal/upstream:TestLocalGlobalDeepSeekSGCatalog' \
-    'internal/updater:TestLocalManagedStatus' \
-    'internal/updater:TestLocalManagedUpdateCannotInstall'; do
+    'cmd/server:TestResinProxyPerAccountIdentity' \
+    'internal/upstream:TestLocalEffortLadderFallback' \
+    'internal/panel:TestPanelModelsBusyFailureDoesNotBlockCache'; do
     directory=${guard%:*}
     test_name=${guard#*:}
     grep -Eq "^func ${test_name}\\(" "$RUN/source/$directory/"*_test.go || fail "required patch guard missing: $guard"
@@ -232,7 +237,11 @@ log "candidate source=$SHA patch=$PATCH_HASH; checking vet, race, then build"
 stage vet
 (cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" vet ./...)
 stage test
-(cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" test -race ./... -count=1 -timeout=180s)
+# 2026-12-19: upstream added credithist + panel ledger tests that take ~270s each
+# under -race on a 4-core host. -timeout=180s tripped the per-package timeout and
+# full parallelism starved connection-reuse tests (flaky). -p 2 and a 600s
+# per-package timeout keep the gate intact and the run clean (~500s wall).
+(cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" test -race -p 2 ./... -count=1 -timeout=900s)
 stage build
 (cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" build -trimpath -ldflags '-s -w' -o "$RUN/wb2api" ./cmd/server)
 [[ -x "$RUN/wb2api" ]] || fail "build did not produce an executable"

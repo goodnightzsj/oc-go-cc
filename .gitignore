@@ -70,3 +70,6 @@ MIGRATION.md
 
 # Local project instructions — deployment topology, never published
 /CLAUDE.md
+
+# Code-graph tooling output (regenerated locally, not source)
+/.graph/

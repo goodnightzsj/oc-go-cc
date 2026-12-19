@@ -2856,6 +2856,8 @@ function clearOverviewUsage(loading = false) {
     document.getElementById(id).textContent = loading ? '…' : '—';
     document.getElementById(id + '-note').textContent = '';
   });
+  const successEl = document.getElementById('m-success');
+  if (successEl) successEl.className = 'metric-value';
   ['overview-generated', 'overview-latency'].forEach(id => { document.getElementById(id).textContent = ''; });
   ['m-total-avg', 'm-tokens-avg', 'm-cost-avg', 'm-success-avg', 'overview-provider-distribution-count', 'overview-model-distribution-count',
    'm-total-delta', 'm-tokens-delta', 'm-success-delta', 'm-cost-delta'].forEach(id => {
@@ -2944,13 +2946,21 @@ function renderOverviewUsage(data, trend, latency) {
   set('m-throughput-note', hasUsageTokens(lastMinute) ? `${compactTotal(lastMinute)} TPM` : '');
   const known = Number(summary.known_requests || 0);
   set('m-success', known > 0 && summary.success_rate != null ? `${(Number(summary.success_rate) * 100).toFixed(1)}%` : '—');
+  // Same grade as the Performance table and Platform health: the same figure
+  // must not be amber on one tab and neutral on another. Unknown rates keep
+  // the neutral colour (no class) so a dash never reads as good news.
+  const successEl = document.getElementById('m-success');
+  if (successEl) {
+    const grade = successLevel(known > 0 && summary.success_rate != null ? Number(summary.success_rate) * 100 : null).text;
+    successEl.className = grade ? `metric-value ${grade}` : 'metric-value';
+  }
   set('m-success-note', t('analytics.knownRecords').replace('{n}', known.toLocaleString('en-US')));
   // Says when the figures were taken and how often they refresh, so a reader
   // can tell a stale panel from a quiet system. The interval is the same 3s the
   // overview poll actually runs at, not a rounded-down claim.
   set('overview-generated', `${new Date().toLocaleString(localeTag(), {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})} · ${t('analytics.autoRefresh').replace('{n}', '3')}`);
   set('overview-latency', Number(latency?.avg_latency_ms || 0) > 0
-    ? `· ${t('analytics.avgLatency')} ${fmtDuration(latency.avg_latency_ms)}`
+    ? `${t('analytics.avgLatency')} ${fmtDuration(latency.avg_latency_ms)}`
     : '');
 
   // Period over period: compare the current window with the previous one of the
@@ -3037,6 +3047,24 @@ function renderRecentRequests(items, loading = false) {
       <span class="recent-cost">${escapeHtml(cost)}</span>
     </li>`;
   }).join('');
+}
+
+// openRecentRequest opens a row from the overview's recent feed. When the
+// full record is already loaded (the History tab was visited this session) its
+// detail dialog opens directly; otherwise the History tab opens filtered to
+// that record id, so the one row the reader clicked is the one they land on.
+function openRecentRequest(id) {
+  if (!id) return;
+  const loaded = allHistory.find(h => (h.id || `${h.start_time}_${h.model || 'unknown'}_${h.duration_ms || 0}`) === id);
+  if (loaded) {
+    showHistoryDetail(loaded);
+    return;
+  }
+  const search = document.getElementById('history-search');
+  if (search) search.value = id;
+  historyPage = 1;
+  activateTab('history');
+  syncViewState();
 }
 
 function renderModelList(counts) {
@@ -5977,13 +6005,23 @@ function openCommandPalette() {
   commandPalette.classList.add('visible');
   commandInput.value = '';
   updateCommandList('');
-  // The overlay transitions `visibility`, which stays hidden until the next
-  // frame, and focus() on a hidden element is silently dropped - the palette
-  // opened with focus still on <body>, so typing right after Cmd+K went
-  // nowhere. Make it visible now and only fade opacity.
+  // The overlay transitions `visibility`, so it stays hidden until the
+  // transition has finished and focus() on a hidden element is dropped - the
+  // palette opened with focus still on <body>, so typing right after Cmd+K
+  // went nowhere. Zeroing the transition only removes the wait when no
+  // reduced-motion rule overrides it; with that preference active the global
+  // rule shrinks the duration to a tick (or removes it entirely) and the
+  // computed visibility is still the pre-transition value in the same task.
+  // Focusing on the next frame, after style has re-resolved, works in every
+  // mode; the timeout also covers the frame being throttled.
   commandPalette.style.transition = 'opacity 0s';
   commandInput.focus();
   commandPalette.style.transition = '';
+  if (document.activeElement !== commandInput) {
+    const focusInput = () => { if (commandPaletteOpen) commandInput.focus(); };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusInput);
+    if (typeof setTimeout === 'function') setTimeout(focusInput, 50);
+  }
 }
 
 function closeCommandPalette() {
@@ -6033,9 +6071,15 @@ function selectCommandItem(item) {
 function updateCommandList(query) {
   const q = String(query || '').toLowerCase();
   let firstVisible = null;
+  // Start and Stop are opposites: whichever matches the proxy's current state
+  // is the only one worth offering. Showing both invites picking the no-op.
+  const proxyToggle = document.getElementById('toggle-proxy');
+  const running = proxyToggle ? !!proxyToggle.checked : null;
   document.querySelectorAll('.command-item').forEach(item => {
+    const action = item.dataset.action;
+    const stale = (action === 'start-proxy' && running === true) || (action === 'stop-proxy' && running === false);
     const label = item.querySelector('.command-item-label').textContent.toLowerCase();
-    const isVisible = label.includes(q);
+    const isVisible = !stale && label.includes(q);
     item.classList.toggle('hidden', !isVisible);
     if (isVisible && !firstVisible) firstVisible = item;
   });
@@ -7036,6 +7080,11 @@ queueMicrotask(async () => {
   // channel filter is synced by refreshHistory itself.
   refreshConfig();
   refreshCatalogAge();
+  // The status badge sits at "Checking…" until the first /api/metrics answer.
+  // The 3s interval was the only caller, so every cold load showed a stalled
+  // header for a full tick even though the proxy was already answering. Read
+  // it once here as part of boot, alongside the other global reads.
+  refreshCore();
   if (activeSitePending) {
     // One quick retry covers a slow first request; the 30s poll is the fallback.
     setTimeout(() => { if (activeSitePending) applyActiveSite(); }, 2000);
@@ -7748,7 +7797,8 @@ const AnalyticsModule = {
     document.getElementById('btn-refresh-overview')?.addEventListener('click', refreshOverviewUsage);
     document.getElementById('btn-recent-all')?.addEventListener('click', () => activateTab('history'));
     document.getElementById('recent-requests-list')?.addEventListener('click', event => {
-      if (event.target.closest?.('.recent-row')) activateTab('history');
+      const row = event.target.closest?.('.recent-row');
+      if (row) openRecentRequest(row.dataset.id);
     });
     document.querySelectorAll('#analytics-breakdown-metric button').forEach(button => {
       button.addEventListener('click', () => {
@@ -8002,7 +8052,7 @@ const AnalyticsModule = {
       this.ready = true;
       if (genEl) {
         const ts = summary.generated_at ? new Date(summary.generated_at) : new Date();
-        genEl.textContent = '· ' + ts.toLocaleDateString(undefined, {month:'short', day:'numeric'});
+        genEl.textContent = ts.toLocaleDateString(undefined, {month:'short', day:'numeric'});
       }
     } catch (e) {
       // Invalid filters also supersede any query that was already running.
@@ -8194,7 +8244,11 @@ const AnalyticsModule = {
       const level = !hasRate ? 'unknown' : successLevel(rate * 100).level;
       const meta = [];
       if (latency > 0) meta.push(`${t('analytics.avgLatency')} ${fmtDuration(latency)}`);
-      meta.push(fmtGenerationThroughput(item.generation_tokens_per_second));
+      // Throughput is only stated when measured: a bare "—" joining the dots
+      // reads as a broken figure rather than "not measured", and the tooltip
+      // on the meta line already explains the missing sample count.
+      const genSpeed = Number(item.generation_tokens_per_second);
+      if (Number.isFinite(genSpeed) && genSpeed >= 0) meta.push(fmtGenerationThroughput(genSpeed));
       meta.push(`${Number(item.requests || 0).toLocaleString('en-US')} ${t('analytics.requests')}`);
       // Fallback rate is the share of answered requests the primary model did
       // not serve. It is computed and stored server-side; showing it here is

@@ -297,7 +297,7 @@ const TRANSLATIONS = {
     'history.loadFail': 'History could not be refreshed; displayed data may be outdated. ',
     'analytics.p95Latency': 'p95 Latency',
     'analytics.latencyUnit': 'attempt-weighted',
-    'analytics.cacheHitShort': 'cache hit',
+    'analytics.cacheHitShort': 'Cache hit',
     'analytics.cacheHitTitle': 'Cache read as a share of all prompt tokens (input + cache read + cache write)',
     'analytics.byModel': 'Model distribution',
     'analytics.byProvider': 'Platform distribution',
@@ -699,7 +699,7 @@ const TRANSLATIONS = {
     'perf.sampleHint': 'Samples count upstream attempts with measured latency. Success % uses known attempt outcomes, not final downstream results. P50 / P90 / P99 show latency percentiles; small samples can be misleading.',
     'perf.knownSamples': '{n} requests with known outcomes',
     'perf.th.successRate': 'Attempt success %',
-    'perf.th.avg': 'Avg (ms)',
+    'perf.th.avg': 'Avg',
     'perf.th.p50': 'P50',
     'perf.th.p90': 'P90',
     'perf.th.p99': 'P99',
@@ -1477,7 +1477,7 @@ const TRANSLATIONS = {
     'perf.sampleHint': '样本数仅计入有耗时记录的上游尝试；成功率按尝试的已知结果计算，不代表下游请求的最终成功率。P50 / P90 / P99 表示相应分位的耗时，样本较少时不宜据此判断稳定性能。',
     'perf.knownSamples': '{n} 条已知结果的请求',
     'perf.th.successRate': '尝试成功率',
-    'perf.th.avg': '平均延迟',
+    'perf.th.avg': '平均耗时',
     'perf.th.p50': 'P50',
     'perf.th.p90': 'P90',
     'perf.th.p99': 'P99',
@@ -2018,8 +2018,11 @@ function successLevel(pct) {
   if (pct == null || !Number.isFinite(Number(pct))) return { text: '', dot: 'unknown', level: 'unknown' };
   const p = Number(pct);
   if (p >= 99) return { text: 'success-rate', dot: 'good', level: 'ok' };
-  if (p >= 95) return { text: '', dot: 'ok', level: 'warn' };
-  if (p >= 90) return { text: 'error-rate', dot: 'ok', level: 'crit' };
+  // 95–99% is a blip, not a failure: painting it red made a 97% row read like
+  // an outage, and 90–95% had its dot "ok" while the cell was already red.
+  // Amber covers the whole warning band now; red starts where the dot does.
+  if (p >= 95) return { text: 'warn-rate', dot: 'ok', level: 'warn' };
+  if (p >= 90) return { text: 'warn-rate', dot: 'warn', level: 'warn' };
   if (p >= 70) return { text: 'error-rate', dot: 'warn', level: 'crit' };
   return { text: 'error-rate', dot: 'bad', level: 'crit' };
 }
@@ -2136,7 +2139,10 @@ const PerfModule = {
     tbody.innerHTML = sorted.map(row => {
       const known = row.success != null && row.failed != null ? Number(row.success) + Number(row.failed) : 0;
       const successRate = known > 0 ? (row.success / known * 100).toFixed(1) : null;
-      const latency = value => row.count > 0 ? fmt(value) : '—';
+      // Latency columns are labelled without a unit because they hold a
+      // duration (fmtDuration: "45 ms" / "37.2 s"), which keeps the table and
+      // the P50/P90/P99 figure strip above it in the same vocabulary.
+      const latency = value => row.count > 0 ? escapeHtml(fmtDuration(value)) : '—';
       return `
         <tr data-provider="${escapeHtml(row.provider || '')}">
           <td class="perf-model">${escapeHtml(row.model)}<br><small>${escapeHtml(providerLabel(row.provider))}</small></td>
@@ -2158,10 +2164,21 @@ const PerfModule = {
   // Performance page's request count is pinned (one /api/perf/models call), and
   // the aggregate is just a sum of the rows already in hand. Weighted by sample
   // count for latency, summed for success/failed.
+  //
+  // The percentile strip (P50/P90/P99) used to be a static glossary with no
+  // figures. It now shows the sample-weighted percentile of the per-model
+  // percentiles (nearest rank over the rows, weighted by sample count): an
+  // estimate rolled up from the rows on screen, not a pooled percentile of
+  // every raw sample - the per-sample durations are not kept.
   renderSummary(rows) {
     const root = document.getElementById('perf-summary');
+    const guide = document.getElementById('perf-guide');
     if (!root) return;
-    if (!rows || !rows.length) { root.hidden = true; root.innerHTML = ''; return; }
+    if (!rows || !rows.length) {
+      root.hidden = true; root.innerHTML = '';
+      if (guide) { guide.hidden = true; guide.innerHTML = ''; }
+      return;
+    }
     let samples = 0, success = 0, failed = 0, latencyWeighted = 0;
     for (const r of rows) {
       const count = Number(r.count || 0);
@@ -2179,15 +2196,48 @@ const PerfModule = {
       <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.modelsCount'))}</span><strong>${fmt(rows.length)}</strong></div>
       <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.samples'))}</span><strong>${fmt(samples)}</strong></div>
       <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('history.successRate'))}</span><strong class="${level.text}">${rate == null ? '—' : rate.toFixed(1) + '%'}</strong></div>
-      <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.weightedAvg'))}</span><strong class="${this.getLatencyClass(avg)}">${avg == null ? '—' : fmt(avg) + ' ms'}</strong></div>
+      <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.weightedAvg'))}</span><strong class="${this.getLatencyClass(avg)}">${avg == null ? '—' : escapeHtml(fmtDuration(avg))}</strong></div>
     `;
+    if (guide) {
+      const p50 = this.weightedPercentile(rows, 'p50_ms');
+      const p90 = this.weightedPercentile(rows, 'p90_ms');
+      const p99 = this.weightedPercentile(rows, 'p99_ms');
+      guide.hidden = false;
+      guide.innerHTML = [
+        ['P50', p50, 'perf.p50Hint'],
+        ['P90', p90, 'perf.p90Hint'],
+        ['P99', p99, 'perf.p99Hint'],
+      ].map(([label, value, hint]) => `
+        <div><strong>${label}</strong><b class="perf-guide-value">${value == null ? '—' : escapeHtml(fmtDuration(value))}</b><span>${escapeHtml(t(hint))}</span></div>
+      `).join('');
+    }
   },
 
+  // weightedPercentile picks the nearest-rank model figure: sort the rows by the
+  // percentile column and walk until accumulated samples reach the rank. Rows
+  // without a measured value are skipped, so one model with no samples cannot
+  // drag the aggregate down.
+  weightedPercentile(rows, key, q = null) {
+    const frac = q ?? Number(String(key).replace(/\D/g, '')) / 100;
+    const measured = (rows || []).filter(r => Number(r.count || 0) > 0 && r[key] != null && Number.isFinite(Number(r[key])));
+    const total = measured.reduce((sum, r) => sum + Number(r.count || 0), 0);
+    if (!total) return null;
+    const sorted = [...measured].sort((a, b) => Number(a[key]) - Number(b[key]));
+    const target = frac * total;
+    let seen = 0;
+    for (const r of sorted) {
+      seen += Number(r.count || 0);
+      if (seen >= target) return Number(r[key]);
+    }
+    return Number(sorted[sorted.length - 1][key]);
+  },
+
+  // Latency figures are informational: a 35-55 s average is normal for these
+  // upstreams and the old 1s/2s "slow" band painted almost every cell red.
+  // The health dot already carries outcome state, so figures stay neutral.
   getLatencyClass(ms) {
     if (ms == null) return '';
-    if (ms < 1000) return 'latency-cell latency-fast';
-    if (ms < 2000) return 'latency-cell latency-medium';
-    return 'latency-cell latency-slow';
+    return 'latency-cell';
   }
 };
 
@@ -2416,6 +2466,9 @@ function buildViewState() {
   if (FallbackModule.platformFilter) state.fplatform = FallbackModule.platformFilter;
   if (FallbackModule.pickerSearch) state.fsearch = FallbackModule.pickerSearch;
   if (historyHiddenColumns.size) state.hcols = [...historyHiddenColumns].join(',');
+  // The overview's 7/30/90-day range is a reader preference like the filters;
+  // it is not a VIEW_CONTROLS entry because it is not a <select> value.
+  if (overviewDays !== 7) state.odays = String(overviewDays);
   return state;
 }
 
@@ -2486,6 +2539,14 @@ function applyViewState(saved) {
     }
     historyPage = Math.max(1, Number(params.get('page')) || 1);
     setHistoryHiddenColumns(params.get('hcols') || '');
+    // Overview range: only 7/30/90 exist; anything else falls back to 7.
+    const savedDays = Number(params.get('odays'));
+    overviewDays = [7, 30, 90].includes(savedDays) ? savedDays : 7;
+    document.querySelectorAll('#overview-range button').forEach(button => {
+      const on = Number(button.dataset.days) === overviewDays;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-pressed', String(on));
+    });
     // A saved Tok/s column choice follows the new visible metric, not the legacy API average.
     const sort = params.get('sort');
     currentSort = {field: sort === 'tokens_per_second' ? 'generation_tokens_per_second' : (sort || 'start_time'), dir: params.get('dir') || 'desc'};
@@ -2867,8 +2928,14 @@ function renderOverviewUsage(data, trend, latency) {
     ? `${currentLang === 'zh' ? '今日' : 'Today'} (UTC) ${compactTotal(today)} · ${t('data.retained')} ${compactTotal(retained)}`
     : '');
   set('m-cache-hit-note', summary.cache_read_tokens != null ? `${fmtTok(cacheRead)} ${currentLang === 'zh' ? '读取' : 'read'}` : '');
-  const windowCost = item => fmtAggregateCost(item) + (Number(item.unknown_cost_requests || 0) > 0 ? ` (${costCoverageNote(item)})` : '');
-  const costNotes = Number(summary.unknown_cost_requests || 0) > 0 ? [costCoverageNote(summary)] : [];
+  // The caption states the selected window's coverage once, then the two
+  // sub-windows' amounts; each sub-window carries its own coverage only when it
+  // differs from the summary's (usually all three are the same count, and
+  // repeating the full sentence three times in one caption is noise).
+  const coverageKey = item => Number(item.unknown_cost_requests || 0) > 0 ? costCoverageNote(item) : '';
+  const summaryCoverage = coverageKey(summary);
+  const windowCost = item => fmtAggregateCost(item) + (coverageKey(item) && coverageKey(item) !== summaryCoverage ? ` (${coverageKey(item)})` : '');
+  const costNotes = summaryCoverage ? [summaryCoverage] : [];
   if (today.est_cost_usd != null) {
     costNotes.push(`${currentLang === 'zh' ? '今日' : 'Today'} (UTC) ${windowCost(today)} · ${t('data.retained')} ${windowCost(retained)}`);
   }
@@ -3658,10 +3725,13 @@ async function refreshCatalog() {
 function trapModalFocus(modal) {
   if (!modal || modal.dataset.focusTrap) return;
   modal.dataset.focusTrap = '1';
+  // A native <dialog> opens through showModal() and carries `open`, not the
+  // `.visible` class the custom overlays use; both count as shown.
+  const shown = el => el.classList.contains('visible') || (el.tagName === 'DIALOG' && el.open);
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Tab' || !modal.classList.contains('visible')) return;
+    if (e.key !== 'Tab' || !shown(modal)) return;
     // Only the topmost visible overlay owns the keyboard.
-    const traps = [...document.querySelectorAll('[data-focus-trap].visible')];
+    const traps = [...document.querySelectorAll('[data-focus-trap]')].filter(shown);
     if (traps.length > 0 && traps[traps.length - 1] !== modal) return;
     const focusables = [...modal.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
       .filter(el => !el.disabled && el.offsetParent !== null);
@@ -5820,6 +5890,7 @@ function openHistoryModal(titleKey, subtitleKey = 'detail.subtitle', variant = '
     subtitle.hidden = !show;
   }
   modalReturnFocus = document.activeElement;
+  trapModalFocus(modal);
   if (typeof modal?.showModal === 'function' && !modal.open) modal.showModal();
   else modal?.classList.add('visible');
 }
@@ -5830,13 +5901,31 @@ function closeHistoryModal() {
 }
 
 modalClose?.addEventListener('click', closeHistoryModal);
+// Put focus back on whatever opened an overlay, but only while that element
+// is still on screen: a hidden tab's node cannot take focus, and focus() on it
+// fails silently, leaving focus on <body> so the next Tab restarts from the
+// top of the page.
+function restoreFocusTo(target) {
+  // document.body is what activeElement reads when nothing in particular has
+  // focus. It has a focus method and client rects, so focusing it "succeeds"
+  // and leaves focus exactly where it was - after a goto-* command that is a
+  // keyboard that restarts at the top of the page.
+  if (!target || target === document.body || target === document.documentElement) return false;
+  if (typeof target.focus !== 'function') return false;
+  const connected = target.isConnected !== false;
+  const visible = typeof target.getClientRects !== 'function' || target.getClientRects().length > 0;
+  if (!connected || !visible) return false;
+  target.focus();
+  return true;
+}
+
 modal?.addEventListener('close', function() {
   // Native close events are queued; a newer dialog may already be open.
   if (modal.open) return;
   modal.querySelector('.modal-footer')?.remove();
   const target = modalReturnFocus;
   modalReturnFocus = null;
-  if (target && typeof target.focus === 'function') target.focus();
+  focusAfterOverlay(target);
 });
 modal?.addEventListener('click', function(e) {
   if (e.target === modal) closeHistoryModal();
@@ -5850,6 +5939,7 @@ function openShortcuts() {
   if (!shortcutsModal) return;
   if (document.querySelector('dialog[open]') || document.querySelector('.modal-overlay.visible')) return;
   shortcutsReturnFocus = document.activeElement;
+  trapModalFocus(shortcutsModal);
   if (typeof shortcutsModal.showModal === 'function' && !shortcutsModal.open) shortcutsModal.showModal();
   else shortcutsModal.classList.add('visible');
 }
@@ -5863,7 +5953,7 @@ function closeShortcuts() {
 shortcutsModal?.addEventListener('close', () => {
   const target = shortcutsReturnFocus;
   shortcutsReturnFocus = null;
-  if (target && typeof target.focus === 'function') target.focus();
+  focusAfterOverlay(target);
 });
 shortcutsModal?.addEventListener('click', event => { if (event.target === shortcutsModal) closeShortcuts(); });
 document.getElementById('shortcuts-close')?.addEventListener('click', closeShortcuts);
@@ -5886,8 +5976,14 @@ function openCommandPalette() {
   trapModalFocus(commandPalette);
   commandPalette.classList.add('visible');
   commandInput.value = '';
-  commandInput.focus();
   updateCommandList('');
+  // The overlay transitions `visibility`, which stays hidden until the next
+  // frame, and focus() on a hidden element is silently dropped - the palette
+  // opened with focus still on <body>, so typing right after Cmd+K went
+  // nowhere. Make it visible now and only fade opacity.
+  commandPalette.style.transition = 'opacity 0s';
+  commandInput.focus();
+  commandPalette.style.transition = '';
 }
 
 function closeCommandPalette() {
@@ -5896,14 +5992,21 @@ function closeCommandPalette() {
   commandInput.setAttribute('aria-expanded', 'false');
   const target = commandPaletteReturnFocus;
   commandPaletteReturnFocus = null;
-  if (!target || typeof target.focus !== 'function') return;
-  // A goto-* command hides the tab the palette was opened from; focusing a
-  // detached/hidden node silently drops focus to <body>.
-  if (target.isConnected && target.getClientRects().length > 0) {
-    target.focus();
-  } else {
-    document.getElementById('main-content')?.focus();
-  }
+  focusAfterOverlay(target);
+}
+
+// Put focus back on whatever opened an overlay, or - when that element is
+// gone or hidden, as after a goto-* command switched tabs - on the page that
+// is now showing. A custom overlay never made the page inert, so without this
+// the keyboard starts over at the top of the document.
+function focusAfterOverlay(target) {
+  if (restoreFocusTo(target)) return;
+  // The search field in the header is the one control that exists on every
+  // tab and is only ever hidden by a narrow viewport; otherwise the main
+  // region (tabindex="-1") takes focus so the next Tab starts in the page.
+  const search = document.getElementById('btn-header-search');
+  const searchShown = !!search && (typeof search.getClientRects !== 'function' || search.getClientRects().length > 0);
+  (searchShown ? search : document.getElementById('main-content'))?.focus();
 }
 
 function visibleCommandItems() {
@@ -7665,6 +7768,7 @@ const AnalyticsModule = {
       button.addEventListener('click', () => {
         overviewDays = Number(button.dataset.days || 7);
         setSegmentedSelection(button);
+        syncViewState();
         refreshOverviewUsage();
       });
     });

@@ -171,7 +171,7 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
 .sortable { cursor: pointer; user-select: none; }
 .sortable:hover { color: var(--ui-text); }
 .sort-icon { display: inline-block; margin-left: 4px; opacity: 0.4; }
-.sortable.asc .sort-icon, .sortable.desc .sort-icon { opacity: 1; color: var(--ui-action); }
+.sortable.asc .sort-icon, .sortable.desc .sort-icon { opacity: 1; color: var(--ui-indigo); }
 
 /* ── Save Status ──────────────────────────────────────────── */
 .save-status { margin-top: 10px; font-size: 12px; text-align: center; }
@@ -311,11 +311,9 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
 /* ── Performance Table (JS template literals) ─────────────── */
 .perf-model { font-weight: 500; }
 .success-rate { color: var(--ui-green); font-weight: 500; }
+.warn-rate { color: var(--ui-amber); font-weight: 500; }
 .error-rate { color: var(--ui-red); font-weight: 500; }
 .latency-cell { padding: 4px 8px; border-radius: 4px; }
-.latency-fast { background: rgba(48,209,88,0.15); color: var(--ui-green); }
-.latency-medium { background: rgba(255,159,10,0.15); color: var(--ui-amber); }
-.latency-slow { background: rgba(255,69,58,0.15); color: var(--ui-red); }
 
 /* ── Test Response ────────────────────────────────────────── */
 .test-response { background: var(--ui-surface-raised); border: 1px solid var(--ui-line); border-radius: 6px; padding: 12px; min-height: 150px; max-height: 400px; overflow: auto; margin-bottom: 12px; }
@@ -1584,12 +1582,12 @@ input, select, textarea { accent-color: var(--ui-indigo); }
 .history-summary-note { white-space: normal; overflow: visible; }
 .sort-button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; text-align: inherit; cursor: pointer; }
 .perf-table th { background: var(--ui-surface-raised); color: var(--ui-muted); border-color: var(--ui-line); }
-.perf-table .latency-fast { color: var(--ui-text); background: transparent; }
-.perf-table .latency-medium, .perf-table .latency-slow { background: transparent; }
+.perf-table .latency-cell { background: transparent; }
 .latency-cell { font-family: inherit; font-variant-numeric: tabular-nums; }
-.performance-guide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0 0 24px; padding: 0 0 20px; border-bottom: 1px solid var(--ui-line); }
-.performance-guide > div { display: grid; gap: 6px; }
-.performance-guide strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.performance-guide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0 0 18px; padding: 12px 14px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-surface); }
+.performance-guide > div { display: grid; gap: 4px; }
+.performance-guide strong { font-size: 12px; color: var(--ui-muted); font-weight: 600; letter-spacing: .04em; }
+.performance-guide .perf-guide-value { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ui-text); }
 .performance-guide span { color: var(--ui-muted); font-size: 12px; line-height: 1.6; }
 .performance-table-wrap { max-width: 100%; margin-bottom: 16px; overflow-x: auto; border: 1px solid var(--ui-line); border-radius: 10px; background: var(--ui-surface); }
 .history-distribution, .config-section, .settings-runtime { border-top: 1px solid var(--ui-line); }
@@ -2643,6 +2641,15 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
    Leaving the wrap visible hands horizontal overflow to the tab scroller, so
    the sticky header works over the tab's own vertical scroll. */
 .history-table-wrap, .performance-table-wrap { overflow: visible; }
+/* Below the phone breakpoint the tab scroller is the viewport, and the 10-column
+   History / 8-column Performance tables are wider than it. Left visible, the
+   whole tab scrolls sideways (header, toolbar and pager included) instead of the
+   table. The wrap becomes the horizontal scroller again only there, where the
+   sticky header matters less than keeping the page still. */
+@media (max-width: 640px) {
+  .history-table-wrap, .performance-table-wrap { overflow-x: auto; }
+  .history-table-wrap thead th, .performance-table-wrap thead th { position: static; }
+}
 
 /* Period-over-period delta caption under the overview KPI figures */
 .metric-delta { min-height: 0; margin-top: 4px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
@@ -2737,9 +2744,6 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 @media (max-width: 640px) { .perf-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* The latency pill colours are table-cell tints; in the summary they read as
    an alarm block behind a 20px figure. Keep only the colour there. */
-.perf-summary-cell strong.latency-fast { background: transparent; color: var(--ui-green); }
-.perf-summary-cell strong.latency-medium { background: transparent; color: var(--ui-amber); }
-.perf-summary-cell strong.latency-slow { background: transparent; color: var(--ui-red); }
 
 /* ── Keyboard shortcuts sheet ──────────────────────────────────── */
 .shortcuts-content { max-width: 440px; }

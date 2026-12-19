@@ -88,6 +88,21 @@ async function checks() {
     assert.equal(buildViewState().sort, 'generation_tokens_per_second');
   }
 
+  // The overview's 7/30/90-day range is a preference like the filters: the
+  // default 7 stays out of the store, a chosen range round-trips, and a
+  // stored value that is not one of the three offered ranges falls back.
+  overviewDays = 7;
+  assert.equal(buildViewState().odays, undefined, 'the default overview range must not be stored');
+  overviewDays = 30;
+  syncViewState();
+  assert.equal(readSavedView().odays, '30', 'the chosen overview range must be stored');
+  overviewDays = 7;
+  applyViewState(readSavedView());
+  assert.equal(overviewDays, 30, 'the stored overview range must be restored');
+  applyViewState({odays: '45'});
+  assert.equal(overviewDays, 7, 'an unknown overview range falls back to 7 days');
+  overviewDays = 7;
+
   // A corrupt store must not stop the panel from loading.
   localStorage.setItem(VIEW_STATE_KEY, '{not json');
   assert.equal(JSON.stringify(readSavedView()), '{}', 'a corrupt store reads as empty');

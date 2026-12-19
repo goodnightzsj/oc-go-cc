@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/routatic/proxy/internal/config"
+	"github.com/routatic/proxy/internal/history"
 	"github.com/routatic/proxy/internal/storage"
 )
 
 // AnalyticsHandler serves analytics endpoints for the dashboard.
 type AnalyticsHandler struct {
 	store *storage.Analytics
+	db    *storage.Database
 }
 
 // NewAnalyticsHandler creates a handler backed by the given database.
@@ -23,6 +25,7 @@ type AnalyticsHandler struct {
 func NewAnalyticsHandler(db *storage.Database) *AnalyticsHandler {
 	return &AnalyticsHandler{
 		store: storage.NewAnalytics(db),
+		db:    db,
 	}
 }
 
@@ -165,8 +168,66 @@ func (h *AnalyticsHandler) Summary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp["previous"] = previous
+		// recent: the newest requests as a compact feed for the overview page.
+		// A separate query on the same database handle (8 rows, index-backed)
+		// rather than a new endpoint: the dashboard already polls this response
+		// every few seconds, and one response avoids a fourth request on a page
+		// whose request count is pinned by tests.
+		if h.db != nil {
+			records, _, err := storage.NewRequests(h.db).Query(r.Context(), storage.RequestQuery{
+				Page: 1, PageSize: 8, Provider: provider, SortBy: "start_time", SortOrder: "desc",
+			})
+			if err != nil {
+				writeInternalError(w, "analytics unavailable", err)
+				return
+			}
+			resp["recent"] = recentEntries(records)
+		}
 	}
 	h.writeJSON(w, resp)
+}
+
+// recentEntry is the subset of a request row the overview feed needs. Full
+// history rows are what /api/history returns; the feed is a glanceable list,
+// so it stays small and carries no content.
+type recentEntry struct {
+	ID           string   `json:"id"`
+	StartTime    string   `json:"start_time"`
+	Model        string   `json:"model"`
+	Provider     string   `json:"provider"`
+	Success      bool     `json:"success"`
+	OutcomeKnown bool     `json:"outcome_known"`
+	Streaming    bool     `json:"streaming"`
+	DurationMs   int64    `json:"duration_ms"`
+	FirstByteMs  int64    `json:"first_byte_ms,omitempty"`
+	TotalTokens  int64    `json:"total_tokens"`
+	CostUSD      *float64 `json:"cost_usd,omitempty"`
+	ErrorMsg     string   `json:"error_msg,omitempty"`
+}
+
+func recentEntries(records []history.RequestRecord) []recentEntry {
+	out := make([]recentEntry, 0, len(records))
+	for _, rec := range records {
+		entry := recentEntry{
+			ID:           rec.ID,
+			StartTime:    rec.StartTime.UTC().Format(time.RFC3339),
+			Model:        rec.Model,
+			Provider:     rec.Provider,
+			Success:      rec.Success,
+			OutcomeKnown: rec.OutcomeKnown,
+			Streaming:    rec.Streaming,
+			DurationMs:   rec.Duration.Milliseconds(),
+			FirstByteMs:  rec.FirstByte.Milliseconds(),
+			TotalTokens:  int64(rec.InputTokens + rec.OutputTokens + rec.CacheReadTokens + rec.CacheCreationTokens),
+			ErrorMsg:     rec.ErrorMsg,
+		}
+		if rec.CostKnown {
+			cost := rec.CostUSD
+			entry.CostUSD = &cost
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // window resolves the request's analytics window once, so every panel in a

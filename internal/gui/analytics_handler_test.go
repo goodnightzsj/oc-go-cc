@@ -207,3 +207,56 @@ func TestAnalyticsSummaryCompareReportsPreviousWindow(t *testing.T) {
 		t.Fatal("previous is reported without compare=1")
 	}
 }
+
+// The compare response also carries a compact recent-activity feed so the
+// overview page shows the newest requests without a fourth request.
+func TestAnalyticsSummaryCompareReportsRecentRequests(t *testing.T) {
+	db, err := storage.Open(storage.Config{DatabasePath: filepath.Join(t.TempDir(), "analytics.db")})
+	if err != nil {
+		t.Fatalf("open storage: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	now := time.Now().UTC().Truncate(time.Minute)
+	requests := storage.NewRequests(db)
+	for i, id := range []string{"older", "newer"} {
+		record := history.RequestRecord{
+			ID: id, StartTime: now.Add(-time.Duration(2-i) * time.Hour), Model: "model-a", Provider: "workbuddy",
+			InputTokens: 10, OutputTokens: 2, CostKnown: true, CostUSD: 0.25, Success: true,
+		}
+		if err := requests.Insert(record); err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	NewAnalyticsHandler(db).Summary(recorder, httptest.NewRequest("GET", "/api/analytics/summary?days=7&compare=1", nil))
+	if recorder.Code != 200 {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		Recent []recentEntry `json:"recent"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Recent) != 2 {
+		t.Fatalf("recent = %d entries, want 2", len(response.Recent))
+	}
+	if response.Recent[0].ID != "newer" || response.Recent[1].ID != "older" {
+		t.Fatalf("recent is not newest-first: %+v", response.Recent)
+	}
+	if response.Recent[0].TotalTokens != 12 || response.Recent[0].CostUSD == nil || *response.Recent[0].CostUSD != 0.25 {
+		t.Fatalf("recent entry lost its figures: %+v", response.Recent[0])
+	}
+	// Scoped to a provider, the feed only carries that provider's rows.
+	other := httptest.NewRecorder()
+	NewAnalyticsHandler(db).Summary(other, httptest.NewRequest("GET", "/api/analytics/summary?days=7&compare=1&provider=cline-pass", nil))
+	var scoped struct {
+		Recent []recentEntry `json:"recent"`
+	}
+	if err := json.Unmarshal(other.Body.Bytes(), &scoped); err != nil {
+		t.Fatalf("decode scoped response: %v", err)
+	}
+	if len(scoped.Recent) != 0 {
+		t.Fatalf("provider filter leaked into recent: %+v", scoped.Recent)
+	}
+}

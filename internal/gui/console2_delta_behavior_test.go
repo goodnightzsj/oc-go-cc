@@ -49,14 +49,19 @@ async function checks() {
 func TestCommandPaletteCoversFingerprint(t *testing.T) {
 	runPlatformBehavior(t, platformBehaviorDOMScript+`
 async function checks() {
+  const get = id => document.getElementById(id);
   const raw = String(page);
   const actions = [...raw.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]);
   assert.ok(actions.includes('goto-fingerprint'), 'palette is missing goto-fingerprint: ' + actions.join(','));
   assert.ok(actions.includes('goto-analytics'));
   assert.ok(raw.includes('data-tab="fingerprint"'), 'fingerprint nav target missing');
-  for (const key of ['cmd.gotoFingerprint','search.short','overview.vsPrevious','overview.pointsUnit']) {
+  for (const key of ['cmd.gotoFingerprint','search.short','overview.vsPrevious','overview.pointsUnit','cmd.shortcuts','shortcuts.title']) {
     assert.notEqual(t(key), key, 'translation missing: ' + key);
   }
+  assert.ok(actions.includes('shortcuts'), 'palette is missing the keyboard shortcut sheet');
+  assert.ok(raw.includes('id="shortcuts-modal"'), 'shortcuts dialog markup missing');
+  executeCommand('shortcuts');
+  assert.ok(get('shortcuts-modal').classList.contains('visible'), 'shortcuts action must open the sheet');
 }
 `+platformBehaviorRunScript)
 }

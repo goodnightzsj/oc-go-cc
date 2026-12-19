@@ -2658,3 +2658,94 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 @media (min-width: 1041px) {
   .analytics-page .analytics-comparison-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 }
+
+/* ── Overview duo: daily cost + recent activity ────────────────── */
+.overview-duo { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.overview-duo > .analytics-section { margin-bottom: 14px; }
+.overview-duo #daily-spend .daily-bars { height: 150px; }
+.recent-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.recent-row {
+  display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: 11.5px;
+  cursor: pointer; transition: background .12s ease;
+}
+.recent-main { display: grid; gap: 1px; min-width: 0; }
+.recent-main .recent-model { font-size: 12px; }
+.recent-main .recent-provider { font-size: 10.5px; }
+.recent-row:hover { background: var(--ui-surface-raised); }
+.recent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ui-muted); }
+.recent-dot.is-ok { background: var(--ui-green); }
+.recent-dot.is-fail { background: var(--ui-red); }
+.recent-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text); font-weight: 550; }
+.recent-provider { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-muted); }
+.recent-time { color: var(--ui-muted); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11px; }
+.recent-tokens { color: var(--ui-text); font-variant-numeric: tabular-nums; text-align: right; }
+.recent-cost { color: var(--ui-muted); font-variant-numeric: tabular-nums; text-align: right; min-width: 62px; }
+.recent-empty { padding: 18px 6px; color: var(--ui-muted); font-size: 12px; text-align: center; }
+@media (max-width: 1100px) {
+  .overview-duo { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .recent-row { grid-template-columns: 8px minmax(0, 1fr) auto auto; }
+  .recent-row .recent-cost { display: none; }
+}
+
+/* History: the model name was clipped by a single pixel at desktop width
+   (measured 149px of text in a 148px box), so the served model read as
+   "deepseek-v4.1-flash-...". A hairline tighter tracking and a slightly
+   wider cell keep the whole name legible without widening the table. */
+.history-model-cell { max-width: 340px; min-width: 168px; }
+.history-model-cell strong { letter-spacing: -.01em; }
+
+/* Analytics model details: a half-width grid column left the model name in
+   a 128px cell that wrapped to three lines. Let the table span the grid and
+   keep the platform distribution as a compact companion beside it on wide
+   screens via a nested two-column layout on its own row. */
+.analytics-page .analytics-comparison-grid { grid-template-columns: minmax(0, 1fr); }
+.analytics-page .analytics-comparison-grid .analytics-section { padding: 18px 20px; }
+.analytics-page .analytics-comparison-grid .analytics-table td code { white-space: nowrap; overflow-wrap: normal; }
+
+/* ── History column chooser ───────────────────────────────────── */
+.history-columns-menu { position: relative; }
+.history-columns-menu > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
+.history-columns-menu > summary::-webkit-details-marker { display: none; }
+.history-columns-menu > summary::after { content: "▾"; font-size: 10px; opacity: .6; }
+.history-columns-list {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+  display: grid; grid-template-columns: repeat(2, minmax(136px, 1fr)); gap: 2px 14px;
+  min-width: 300px; padding: 10px 12px;
+  border: 1px solid var(--ui-line-strong); border-radius: 10px; background: var(--ui-surface); box-shadow: var(--ui-elev-2);
+}
+.history-column-option { display: flex; align-items: center; gap: 7px; padding: 4px 2px; font-size: 12px; color: var(--ui-text); cursor: pointer; white-space: nowrap; }
+.history-column-option input { accent-color: var(--ui-action); }
+#history-table.hide-col-1 th:nth-child(1), #history-table.hide-col-1 td:nth-child(1),
+#history-table.hide-col-2 th:nth-child(2), #history-table.hide-col-2 td:nth-child(2),
+#history-table.hide-col-3 th:nth-child(3), #history-table.hide-col-3 td:nth-child(3),
+#history-table.hide-col-4 th:nth-child(4), #history-table.hide-col-4 td:nth-child(4),
+#history-table.hide-col-5 th:nth-child(5), #history-table.hide-col-5 td:nth-child(5),
+#history-table.hide-col-6 th:nth-child(6), #history-table.hide-col-6 td:nth-child(6),
+#history-table.hide-col-7 th:nth-child(7), #history-table.hide-col-7 td:nth-child(7),
+#history-table.hide-col-8 th:nth-child(8), #history-table.hide-col-8 td:nth-child(8),
+#history-table.hide-col-9 th:nth-child(9), #history-table.hide-col-9 td:nth-child(9),
+#history-table.hide-col-10 th:nth-child(10), #history-table.hide-col-10 td:nth-child(10) { display: none; }
+
+/* ── Performance summary strip ─────────────────────────────────── */
+.perf-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
+.perf-summary-cell { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-surface); }
+.perf-summary-cell .metric-label { margin: 0; }
+.perf-summary-cell strong { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .perf-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* The latency pill colours are table-cell tints; in the summary they read as
+   an alarm block behind a 20px figure. Keep only the colour there. */
+.perf-summary-cell strong.latency-fast { background: transparent; color: var(--ui-green); }
+.perf-summary-cell strong.latency-medium { background: transparent; color: var(--ui-amber); }
+.perf-summary-cell strong.latency-slow { background: transparent; color: var(--ui-red); }
+
+/* ── Keyboard shortcuts sheet ──────────────────────────────────── */
+.shortcuts-content { max-width: 440px; }
+.shortcuts-list { margin: 0; display: grid; gap: 2px; }
+.shortcuts-list > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 2px; border-bottom: 1px solid color-mix(in srgb, var(--ui-line) 60%, transparent); }
+.shortcuts-list > div:last-child { border-bottom: 0; }
+.shortcuts-list dt { display: flex; align-items: center; gap: 4px; color: var(--ui-muted); font-size: 12px; white-space: nowrap; }
+.shortcuts-list dd { margin: 0; font-size: 12.5px; color: var(--ui-text); text-align: right; }
+.shortcuts-list kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border: 1px solid var(--ui-line); border-radius: 6px; background: var(--ui-surface-raised); font-family: var(--ui-mono, ui-monospace, monospace); font-size: 11px; text-align: center; color: var(--ui-text); }

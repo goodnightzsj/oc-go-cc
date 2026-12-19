@@ -116,11 +116,17 @@
     </section>
     <div class="empty-state ledger-empty" id="overview-empty" hidden><strong data-i18n="data.localEmpty">No retained requests in this view</strong><p data-i18n="data.localEmptyHint">Check the filters and retention policy. An empty local ledger does not mean no platform usage.</p></div>
     <div id="overview-insights">
+    <div class="overview-duo">
     <section class="analytics-section" id="daily-spend">
       <div class="section-heading" data-i18n="analytics.dailySpend">Daily cost</div>
       <div class="daily-bars" id="daily-spend-bars"></div>
       <p class="page-meta" id="daily-spend-note"></p>
     </section>
+    <section class="analytics-section" id="recent-requests">
+      <div class="section-heading"><span data-i18n="overview.recent">Recent requests</span><button type="button" class="btn btn-small" id="btn-recent-all" data-i18n="overview.viewAll">View all</button></div>
+      <ul class="recent-feed" id="recent-requests-list"></ul>
+    </section>
+    </div>
     <div class="analytics-chart-grid">
       <section class="analytics-section analytics-trend-section"><div class="section-heading" data-i18n="analytics.requestTrend">Upstream attempt trend</div><div class="analytics-chart analytics-trend" id="overview-request-trend"></div></section>
       <section class="analytics-section analytics-trend-section"><div class="section-heading" data-i18n="analytics.tokenTrend">Token trend</div><div class="analytics-chart analytics-trend" id="overview-token-trend"></div></section>
@@ -200,6 +206,10 @@
           <option value="false" data-i18n-option="filter.failed">Failed only</option>
         </select>
         <button class="btn btn-small" id="history-reset" data-i18n="filter.reset">Reset</button>
+        <details class="history-columns-menu" id="history-columns-menu">
+          <summary class="btn btn-small"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg><span data-i18n="history.columns">Columns</span></summary>
+          <div class="history-columns-list" id="history-columns-list" role="group" aria-label="Visible columns"></div>
+        </details>
       </div>
       <details class="history-advanced-filters" id="history-advanced-filters">
         <summary><span data-i18n="history.advanced">Advanced filters</span><span id="history-advanced-count" class="filter-count" aria-live="polite"></span></summary>
@@ -227,7 +237,7 @@
         </div>
       </div>
       <div class="history-table-wrap overflow-x-auto">
-        <table class="history-table w-full text-xs border-collapse">
+        <table class="history-table w-full text-xs border-collapse" id="history-table">
           <thead>
             <tr>
               <th scope="col" class="sortable sticky top-0 z-10 text-left px-2.5 py-2 bg-[#2c2c2e] border-b border-[#48484a] text-[#98989d] font-medium whitespace-nowrap" data-sort="start_time" aria-sort="none"><button type="button" class="sort-button"><span data-i18n="th.time">Time</span><span class="sort-icon" aria-hidden="true">↕</span></button></th>
@@ -365,6 +375,28 @@
     </div>
   </dialog>
 
+  <!-- Keyboard shortcuts sheet -->
+  <dialog class="modal-overlay" id="shortcuts-modal" aria-labelledby="shortcuts-title">
+    <div class="modal-content shortcuts-content">
+      <div class="modal-header">
+        <div><h3 class="modal-title" id="shortcuts-title" data-i18n="shortcuts.title">Keyboard shortcuts</h3><p class="modal-subtitle" data-i18n="shortcuts.subtitle">Navigate and act without leaving the keyboard</p></div>
+        <button class="modal-close" id="shortcuts-close" aria-label="Close modal" data-i18n-aria-label="detail.close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <dl class="shortcuts-list">
+          <div><dt><kbd>⌘K</kbd></dt><dd data-i18n="shortcuts.palette">Command palette</dd></div>
+          <div><dt><kbd>⌘F</kbd></dt><dd data-i18n="shortcuts.search">Focus history search</dd></div>
+          <div><dt><kbd>⌘1</kbd> … <kbd>⌘8</kbd></dt><dd data-i18n="shortcuts.tabs">Switch tabs (Overview → Fingerprint)</dd></div>
+          <div><dt><kbd>?</kbd></dt><dd data-i18n="shortcuts.help">Show this sheet</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd data-i18n="shortcuts.escape">Close the open dialog or palette</dd></div>
+          <div><dt><kbd>Enter</kbd> / <kbd>Space</kbd></dt><dd data-i18n="shortcuts.row">Open the focused history row</dd></div>
+        </dl>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Command Palette -->
   <div class="command-palette-overlay" id="command-palette" role="dialog" aria-modal="true" aria-label="Command palette" data-i18n-aria-label="cmd.paletteLabel">
     <div class="command-palette">
@@ -412,6 +444,10 @@
         <div class="command-item" data-action="refresh" role="option" id="cmd-refresh">
           <span class="command-item-label" data-i18n="cmd.refreshData">Refresh Data</span>
         </div>
+        <div class="command-item" data-action="shortcuts" role="option" id="cmd-shortcuts">
+          <span class="command-item-label" data-i18n="cmd.shortcuts">Keyboard Shortcuts</span>
+          <span class="command-item-shortcut"><kbd aria-keyshortcuts="?">?</kbd></span>
+        </div>
       </div>
     </div>
   </div>
@@ -437,6 +473,7 @@
     <p class="page-meta scope-note" data-i18n="history.localScope">Statistics use records kept by this instance, including synced bills and local estimates. Direct-to-platform traffic may not be recorded here.</p>
     <p id="perf-error" hidden role="alert" style="color:var(--ui-red)"></p>
     <div class="performance-guide"><div><strong>P50</strong><span data-i18n="perf.p50Hint">Typical request latency</span></div><div><strong>P90</strong><span data-i18n="perf.p90Hint">90% of samples finish within this time</span></div><div><strong>P99</strong><span data-i18n="perf.p99Hint">Tail latency of the slowest requests</span></div></div>
+    <div class="perf-summary" id="perf-summary" hidden></div>
     <div class="performance-table-wrap overflow-x-auto">
       <table class="perf-table w-full text-xs border-collapse">
         <thead>

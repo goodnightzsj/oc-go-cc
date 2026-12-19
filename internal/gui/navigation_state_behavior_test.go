@@ -290,8 +290,11 @@ context.bootView = async () => {
 };
 context.syntheticSite = {active:'commandcode', sites:input.visible.map(id => ({id, selectable:true}))};
 context.requests = [];
-context.fetch = async raw => {
+context.fetch = async (raw, init) => {
   const url = new URL(raw, 'http://synthetic.invalid');
+  // Recorded on the URL so a check can tell an abandoned read (signal aborted
+  // before the answer arrived) from one that finished and was cleaned up.
+  url.signal = init?.signal;
   context.requests.push(url);
   const provider = url.searchParams.get('provider') || '';
   const summary = {total_requests:0, known_requests:0, unknown_cost_requests:0};
@@ -304,7 +307,8 @@ context.fetch = async raw => {
   else if (url.pathname === '/api/perf/models') data = [];
   else if (url.pathname === '/api/history') data = {items:[], total:0};
   else if (url.pathname === '/api/history/summary') data = summary;
-  else return {ok:false, status:503, text:async()=> 'synthetic unavailable response'};
+  else { url.done = true; return {ok:false, status:503, text:async()=> 'synthetic unavailable response'}; }
+  url.done = true;
   return {ok:true, json:async()=>data};
 };
 `

@@ -156,3 +156,16 @@ changes below are the visual language that now lives in the appended
   header collapses the search field to the ⌘K button; under 640px KPI grids go
   two-up, summary tiles two-up, and the history filter band stacks.
 - **Motion**: all new transitions respect `prefers-reduced-motion`.
+
+### Boot request contract (2026-12-19)
+
+A page load makes one request per thing the opened tab needs, and nothing is
+aborted before it answers. `startPolling()` no longer calls `refreshAll()`
+synchronously at script evaluation; the boot microtask seeds the active site
+(one `/api/sites`, reused by `applySelectableSites` and `applyActiveSite`),
+applies the view state and then activates the tab from the hash, which loads
+that tab's own data. `/api/proxy/config` is read once (the fallback editor
+waits for the settings form's read on a `#fallback` deep link). Fingerprint
+status/models, fallback chains and the ClinePass channel catalog load on their
+tab's first activation instead of on every page. Guards:
+`internal/gui/boot_request_behavior_test.go`.

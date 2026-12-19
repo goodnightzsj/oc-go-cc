@@ -22,6 +22,7 @@ const TRANSLATIONS = {
     'data.localEmpty': 'No retained requests in this view',
     'data.localEmptyHint': 'Check the platform, filters and retention policy. An empty local ledger does not mean no platform usage.',
     'history.advanced': 'Advanced filters',
+    'history.columns': 'Columns',
     'history.previous': 'Previous',
     'history.next': 'Next',
     'history.noMatches': 'No requests match these filters',
@@ -31,6 +32,9 @@ const TRANSLATIONS = {
     'perf.p90Hint': '90% of samples finish within this time',
     'perf.p99Hint': 'Tail latency of the slowest requests',
     'perf.emptyHint': 'No measured samples in this view. Imported bills can have usage without latency or outcome details.',
+    'perf.modelsCount': 'Models',
+    'perf.samples': 'Samples',
+    'perf.weightedAvg': 'Weighted avg',
     'fallback.description': 'Set the model order for each routing scenario.',
     'fallback.guideTitle': 'Routing order',
     'fallback.orderHint': 'The primary model comes from the scenario configuration. Drag or use the arrow buttons to arrange the fallback models below it.',
@@ -443,6 +447,10 @@ const TRANSLATIONS = {
     'detail.error': 'Error',
     'search.short': 'Search',
     'overview.vsPrevious': 'vs previous',
+    'overview.recent': 'Recent requests',
+    'overview.viewAll': 'View all',
+    'overview.recentEmpty': 'No requests yet',
+    'overview.recentNow': 'just now',
     'overview.pointsUnit': 'pt',
     'cmd.paletteLabel': 'Command palette',
     'cmd.placeholder': 'Type a command or search...',
@@ -455,6 +463,15 @@ const TRANSLATIONS = {
     'cmd.gotoFallback': 'Go to Fallback',
     'cmd.gotoAnalytics': 'Go to Analytics',
     'cmd.gotoFingerprint': 'Go to Fingerprint',
+    'cmd.shortcuts': 'Keyboard Shortcuts',
+    'shortcuts.title': 'Keyboard shortcuts',
+    'shortcuts.subtitle': 'Navigate and act without leaving the keyboard',
+    'shortcuts.palette': 'Command palette',
+    'shortcuts.search': 'Focus history search',
+    'shortcuts.tabs': 'Switch tabs (Overview → Fingerprint)',
+    'shortcuts.help': 'Show this sheet',
+    'shortcuts.escape': 'Close the open dialog or palette',
+    'shortcuts.row': 'Open the focused history row',
     'cmd.gotoSettings': 'Go to Settings',
     'cmd.refreshData': 'Refresh Data',
     'metric.total': 'Upstream attempts',
@@ -757,6 +774,7 @@ const TRANSLATIONS = {
     'data.localEmpty': '当前视图没有保留的请求记录',
     'data.localEmptyHint': '请核对平台、筛选条件与保留策略。本地记录为空，不代表平台账户没有用量。',
     'history.advanced': '高级筛选',
+    'history.columns': '列显示',
     'history.previous': '上一页',
     'history.next': '下一页',
     'history.noMatches': '没有符合筛选条件的请求',
@@ -766,6 +784,9 @@ const TRANSLATIONS = {
     'perf.p90Hint': '90% 的样本在此耗时内完成',
     'perf.p99Hint': '观察长尾慢请求',
     'perf.emptyHint': '当前视图没有实测样本。同步账单可能有用量，但没有耗时与执行结果。',
+    'perf.modelsCount': '模型数',
+    'perf.samples': '样本数',
+    'perf.weightedAvg': '加权平均',
     'fallback.description': '为不同路由场景设置清晰的模型优先顺序。',
     'fallback.guideTitle': '路由顺序',
     'fallback.orderHint': '主模型来自场景配置。可拖拽或使用上下箭头，调整后续降级模型的优先顺序。',
@@ -1177,6 +1198,10 @@ const TRANSLATIONS = {
     'detail.error': '错误信息',
     'search.short': '搜索',
     'overview.vsPrevious': '较上期',
+    'overview.recent': '最近请求',
+    'overview.viewAll': '查看全部',
+    'overview.recentEmpty': '暂无请求',
+    'overview.recentNow': '刚刚',
     'overview.pointsUnit': '个百分点',
     'cmd.paletteLabel': '命令面板',
     'cmd.placeholder': '输入命令或搜索...',
@@ -1189,6 +1214,15 @@ const TRANSLATIONS = {
     'cmd.gotoFallback': '前往降级策略',
     'cmd.gotoAnalytics': '前往用量分析',
     'cmd.gotoFingerprint': '前往模型指纹',
+    'cmd.shortcuts': '键盘快捷键',
+    'shortcuts.title': '键盘快捷键',
+    'shortcuts.subtitle': '不离开键盘即可导航与操作',
+    'shortcuts.palette': '打开命令面板',
+    'shortcuts.search': '聚焦历史搜索',
+    'shortcuts.tabs': '切换标签页（概览 → 指纹）',
+    'shortcuts.help': '显示此面板',
+    'shortcuts.escape': '关闭当前弹窗或命令面板',
+    'shortcuts.row': '打开聚焦的历史记录',
     'cmd.gotoSettings': '前往设置',
     'cmd.refreshData': '刷新数据',
     'metric.total': '上游尝试数',
@@ -2080,6 +2114,7 @@ const PerfModule = {
     if (!this.data || this.data.length === 0) {
       const key = this.data ? 'empty.noData' : this.error ? 'detail.unavailable' : 'data.loading';
       tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + (this.data ? emptyStateContent(key, 'perf.emptyHint') : t(key)) + '</td></tr>';
+      this.renderSummary(null);
       return;
     }
 
@@ -2115,6 +2150,37 @@ const PerfModule = {
         </tr>
       `;
     }).join('');
+    this.renderSummary(sorted);
+  },
+
+  // renderSummary rolls the per-model rows up into one line of figures. It is
+  // computed from the same response rather than a second endpoint: the
+  // Performance page's request count is pinned (one /api/perf/models call), and
+  // the aggregate is just a sum of the rows already in hand. Weighted by sample
+  // count for latency, summed for success/failed.
+  renderSummary(rows) {
+    const root = document.getElementById('perf-summary');
+    if (!root) return;
+    if (!rows || !rows.length) { root.hidden = true; root.innerHTML = ''; return; }
+    let samples = 0, success = 0, failed = 0, latencyWeighted = 0;
+    for (const r of rows) {
+      const count = Number(r.count || 0);
+      samples += count;
+      success += Number(r.success || 0);
+      failed += Number(r.failed || 0);
+      latencyWeighted += count * Number(r.avg_ms || 0);
+    }
+    const known = success + failed;
+    const rate = known > 0 ? success / known * 100 : null;
+    const avg = samples > 0 ? Math.round(latencyWeighted / samples) : null;
+    const level = successLevel(rate);
+    root.hidden = false;
+    root.innerHTML = `
+      <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.modelsCount'))}</span><strong>${fmt(rows.length)}</strong></div>
+      <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.samples'))}</span><strong>${fmt(samples)}</strong></div>
+      <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('history.successRate'))}</span><strong class="${level.text}">${rate == null ? '—' : rate.toFixed(1) + '%'}</strong></div>
+      <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.weightedAvg'))}</span><strong class="${this.getLatencyClass(avg)}">${avg == null ? '—' : fmt(avg) + ' ms'}</strong></div>
+    `;
   },
 
   getLatencyClass(ms) {
@@ -2349,6 +2415,7 @@ function buildViewState() {
   // would apply one choice to both.
   if (FallbackModule.platformFilter) state.fplatform = FallbackModule.platformFilter;
   if (FallbackModule.pickerSearch) state.fsearch = FallbackModule.pickerSearch;
+  if (historyHiddenColumns.size) state.hcols = [...historyHiddenColumns].join(',');
   return state;
 }
 
@@ -2418,6 +2485,7 @@ function applyViewState(saved) {
       el.dispatchEvent(new Event(type, {bubbles: true}));
     }
     historyPage = Math.max(1, Number(params.get('page')) || 1);
+    setHistoryHiddenColumns(params.get('hcols') || '');
     // A saved Tok/s column choice follows the new visible metric, not the legacy API average.
     const sort = params.get('sort');
     currentSort = {field: sort === 'tokens_per_second' ? 'generation_tokens_per_second' : (sort || 'start_time'), dir: params.get('dir') || 'desc'};
@@ -2520,7 +2588,16 @@ function refreshVisibleTab() {
   if (activeTab === 'overview') return refreshOverviewUsage();
   if (activeTab === 'performance') return PerfModule.refresh();
   if (activeTab === 'analytics') return AnalyticsModule.load();
-  if (activeTab === 'fingerprint') return FingerprintModule.loadStatus();
+  if (activeTab === 'fingerprint') return FingerprintModule.ensureLoaded();
+  if (activeTab === 'fallback') {
+    FallbackModule.ensureLoaded();
+    return refreshCurrentTab();
+  }
+  if (activeTab === 'settings' && !channelCatalogLoaded) {
+    // Settings-only data (channel suggestions + diagnostics): read once when
+    // the tab is first opened instead of on every boot for every page.
+    loadChannelCatalog();
+  }
   if (activeTab === 'quota') {
     // The account cache throttles itself, so opening the tab loads now instead
     // of showing placeholders until the next 3s poll.
@@ -2531,12 +2608,10 @@ function refreshVisibleTab() {
 }
 
 function startPolling() {
-  refreshAll();
-  // The observed-channel list is derived from the same rows the history table
-  // shows, so it is read here as well as on every history refresh: the table's
-  // poll is what notices the gateway first routing to a new channel. This first
-  // call covers the case where the history tab is not the one being viewed.
-  syncChannelFilter();
+  // No refreshAll() here: the boot microtask (below, once modules exist) owns
+  // the first refresh. Firing it synchronously ran history/analytics/overview
+  // requests with the pre-boot tab and view state, which the view state then
+  // aborted a moment later - the DevTools red 0 B rows on every load.
   PerfModule.init();
   // The active site is not a metric: it changes when an operator changes it,
   // which is rare, so it is polled slowly rather than with the 3s core loop.
@@ -2559,8 +2634,16 @@ async function refreshCore() {
 
 // Full refresh (used by manual triggers / token change). Kept for backward
 // compatibility with debouncedRefresh.
+// ponytail: the history read and the channel lookup are for the history tab
+// only; analytics loads itself, so only the overview's own metrics, the
+// runtime switches and the catalog age are global here.
 async function refreshAll() {
-  await Promise.all([refreshMetrics(), refreshHistory(), refreshConfig(), refreshCatalogAge()]);
+  await Promise.all([
+    refreshMetrics(),
+    !document.hidden && activeTab === 'history' ? refreshHistory() : null,
+    refreshConfig(),
+    refreshCatalogAge(),
+  ]);
 }
 
 // Refresh only tab-specific data; refreshCore already handles shared metrics.
@@ -2588,6 +2671,10 @@ function debouncedRefresh() {
   if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
   refreshDebounceTimer = setTimeout(() => {
     refreshAll();
+    // The visible tab's own data is not in refreshAll's global set (history is
+    // loaded by refreshCurrentTab when it is the visible tab, analytics and the
+    // rest load through refreshVisibleTab); a manual refresh has to cover it.
+    refreshVisibleTab();
     refreshDebounceTimer = null;
   }, 300);
 }
@@ -2652,7 +2739,11 @@ async function refreshServiceStatus() {
 }
 
 async function refreshOverviewUsage() {
-  if (document.hidden || activeTab !== 'overview') return;
+  // suppressViewStateSync is true while the boot/view-state restore is setting
+  // the selects: the synthetic change events it dispatches would otherwise
+  // start a request with the pre-boot tab and be aborted the moment boot
+  // activates the real tab. activateTab loads the tab's own data right after.
+  if (document.hidden || activeTab !== 'overview' || suppressViewStateSync) return;
   const params = new URLSearchParams({days: String(overviewDays)});
   const latencyParams = new URLSearchParams({range: `${overviewDays}d`});
   const provider = document.getElementById('overview-provider')?.value;
@@ -2712,6 +2803,7 @@ function clearOverviewUsage(loading = false) {
   });
   AnalyticsModule.renderPlatformHealth([], null);
   AnalyticsModule.renderDailySpend([]);
+  renderRecentRequests(null, loading);
   ['overview-request-trend', 'overview-token-trend', 'overview-provider-distribution', 'overview-model-distribution'].forEach(id => {
     delete AnalyticsModule.chartData[id];
     document.getElementById(id).innerHTML = `<div class="empty-state">${t(loading ? 'data.loading' : 'detail.unavailable')}</div>`;
@@ -2842,6 +2934,42 @@ function renderOverviewUsage(data, trend, latency) {
   AnalyticsModule.renderDistribution('overview-model-distribution', withTotal(data.models), valueKey, 'model');
   AnalyticsModule.renderPlatformHealth(data.providers, lastCircuitBreakers);
   AnalyticsModule.renderDailySpend(trend);
+  renderRecentRequests(data.recent);
+}
+
+// Compact feed of the newest requests, fed by the compare=1 summary response.
+// Rows are a glanceable list rather than a table: status dot, model, time,
+// tokens, cost. Clicking a row opens the full history detail when we have the
+// record, otherwise jumps to the History tab for the full row.
+function renderRecentRequests(items, loading = false) {
+  const list = document.getElementById('recent-requests-list');
+  if (!list) return;
+  const section = document.getElementById('recent-requests');
+  if (!items) {
+    if (section) section.hidden = !loading;
+    list.innerHTML = `<li class="recent-empty">${escapeHtml(t(loading ? 'data.loading' : 'detail.unavailable'))}</li>`;
+    return;
+  }
+  if (section) section.hidden = false;
+  if (!items.length) {
+    list.innerHTML = `<li class="recent-empty">${escapeHtml(t('overview.recentEmpty'))}</li>`;
+    return;
+  }
+  list.innerHTML = items.map(item => {
+    const provider = item.provider || '';
+    const model = historyDisplayModel({ model: item.model, response_model: item.response_model, upstream_model: item.upstream_model }) || '—';
+    const ok = item.outcome_known === false ? 'unknown' : (item.success ? 'ok' : 'fail');
+    const statusLabel = ok === 'ok' ? t('badge.success') : ok === 'fail' ? t('badge.fail') : t('detail.unknown');
+    const tokens = Number(item.total_tokens || 0);
+    const cost = item.cost_usd != null ? fmtCost(item.cost_usd) : '—';
+    return `<li class="recent-row" data-id="${escapeHtml(item.id || '')}">
+      <span class="recent-dot is-${ok}" title="${escapeHtml(statusLabel)}" role="img" aria-label="${escapeHtml(statusLabel)}"></span>
+      <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}</span></span>
+      <span class="recent-time" title="${escapeHtml(item.start_time || '')}">${escapeHtml(fmtRelativeTime(item.start_time))}</span>
+      <span class="recent-tokens">${tokens > 0 ? escapeHtml(fmtTok(tokens)) : '—'}</span>
+      <span class="recent-cost">${escapeHtml(cost)}</span>
+    </li>`;
+  }).join('');
 }
 
 function renderModelList(counts) {
@@ -4848,7 +4976,18 @@ function keysTouchedSince(snapshot) {
   return touched;
 }
 
-async function loadProxyConfig({preserveInputs = configInputSnapshot(), quiet = false} = {}) {
+// The boot read of /api/proxy/config, so a tab that activates before it lands
+// (the fallback editor on a #fallback deep link) waits for it instead of
+// fetching the same document a second time.
+let proxyConfigLoad = null;
+
+function loadProxyConfig(options = {}) {
+  const pending = loadProxyConfigNow(options);
+  proxyConfigLoad = pending;
+  return pending;
+}
+
+async function loadProxyConfigNow({preserveInputs = configInputSnapshot(), quiet = false} = {}) {
   try {
     const r = await settingsRequest('/api/proxy/config');
     const loaded = await r.json();
@@ -4903,6 +5042,9 @@ function fillDefaultChannel() {
 }
 
 let channelCatalogRequest = null;
+// Set once the settings tab has asked for the catalog; later visits only
+// refresh through the hourly interval or an explicit button/save.
+let channelCatalogLoaded = false;
 
 function renderChannelDiagnostics(data) {
   const status = document.getElementById('cline-pass-channel-diagnostics');
@@ -4933,6 +5075,7 @@ async function loadChannelCatalog() {
   const source = document.getElementById('cline-pass-channel-source');
   const list = document.getElementById('cline-pass-channel-options');
   if (!source || !list) return;
+  channelCatalogLoaded = true;
   channelCatalogRequest?.abort();
   const controller = channelCatalogRequest = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 15000);
@@ -5118,10 +5261,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const add = event.target.closest('[data-key-add]');
     if (add) addKeyRow(add.dataset.keyAdd);
   });
-  loadChannelCatalog();
   setInterval(loadChannelCatalog, 60 * 60 * 1000);
-  applySelectableSites();
-  applyActiveSite();
+  // The first read happens when the settings tab opens (refreshVisibleTab);
+  // boot no longer fetches settings-only data for pages that never show it.
+  // applySelectableSites / applyActiveSite run from the boot microtask after the
+  // seed answer is in hand: calling them here started two more /api/sites reads
+  // before the first tab rendered (applyActiveSite was a pre-boot no-op anyway).
   const viewControlIds = new Set(Object.values(VIEW_CONTROLS).flat());
   document.addEventListener('change', event => {
     if (!viewControlIds.has(event.target?.id)) return;
@@ -5162,13 +5307,20 @@ let activeSiteRequest = null;
 // platform in the list - a value chosen by list order, not by this deployment -
 // when a cold start or a tab waking from sleep outlives the seed deadline.
 let activeSitePending = false;
+// The boot seed's whole answer. The boot's own follow-up reads (applyActiveSite
+// to render the note, applySelectableSites to disable unconfigured options) are
+// satisfied from it instead of asking /api/sites three times before the first
+// tab has rendered; the boot clears it once those run, so a later poll or a
+// forced refresh still fetches.
+let seedSiteAnswer = null;
 
 async function seedActiveSite() {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 1500);
   activeSitePending = true;
   try {
-    lastActiveSite = (await fetchJSON('/api/sites', {signal: controller.signal})).active || '';
+    seedSiteAnswer = await fetchJSON('/api/sites', {signal: controller.signal});
+    lastActiveSite = seedSiteAnswer.active || '';
     activeSitePending = false;
   } catch (_) {
     // Keep the selects on their DOM default but leave the pending flag set:
@@ -5187,11 +5339,13 @@ function cancelActiveSiteRequest() {
 async function applyActiveSite(force = false) {
   if (force) cancelActiveSiteRequest();
   if (!bootComplete || document.hidden || activeSiteRequest) return false;
-  const controller = activeSiteRequest = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS);
+  const seeded = (!force && seedSiteAnswer) ? seedSiteAnswer : null;
+  const controller = seeded ? null : (activeSiteRequest = new AbortController());
+  const deadline = controller ? setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS) : 0;
   try {
-    const active = (await fetchJSON('/api/sites', {signal: controller.signal})).active || '';
-    if (activeSiteRequest !== controller || controller.signal.aborted) return false;
+    const answer = seeded || await fetchJSON('/api/sites', {signal: controller.signal});
+    if (controller && (activeSiteRequest !== controller || controller.signal.aborted)) return false;
+    const active = answer.active || '';
     lastActiveSite = active;
     activeSitePending = false;
     setViewPlatform(viewPlatformPinned);
@@ -5206,7 +5360,7 @@ async function applyActiveSite(force = false) {
     return false; // leave the selectors as rendered rather than guessing
   } finally {
     clearTimeout(deadline);
-    if (activeSiteRequest === controller) activeSiteRequest = null;
+    if (controller && activeSiteRequest === controller) activeSiteRequest = null;
   }
 }
 
@@ -5240,12 +5394,13 @@ function startActiveSitePolling() {
 async function applySelectableSites() {
   const select = document.getElementById('cfg-active-site');
   if (!select) return true;
-  let sites;
+  let answer;
   try {
-    sites = (await fetchJSON('/api/sites')).sites || [];
+    answer = seedSiteAnswer || await fetchJSON('/api/sites');
   } catch (_) {
     return false; // leave the selector as rendered rather than guessing
   }
+  const sites = answer.sites || [];
   const selectable = new Map(sites.map(s => [s.id, s.selectable]));
   for (const option of select.options) {
     if (!option.value) continue;
@@ -5467,7 +5622,13 @@ function scheduleHistoryRefresh(event) {
 // is what has to be watched. Both listeners fire on a platform change: the
 // options are refreshed first and the history load follows, so a query is never
 // sent with a channel that the platform just stopped offering.
-document.getElementById('provider-filter')?.addEventListener('change', syncChannelFilter);
+// Only while the history tab is showing: the platform key lives on five tabs,
+// and the boot view-state restore dispatches its change on every page load,
+// which queried /api/history/channels before the history tab was ever opened.
+// Opening the history tab calls refreshHistory, which syncs the filter then.
+document.getElementById('provider-filter')?.addEventListener('change', () => {
+  if (activeTab === 'history') syncChannelFilter();
+});
 document.getElementById('channel-filter')?.addEventListener('change', scheduleHistoryRefresh);
 document.getElementById('history-reset')?.addEventListener('click', () => resetHistoryFilters());
 document.getElementById('history-page-size')?.addEventListener('change', event => {
@@ -5477,6 +5638,63 @@ document.getElementById('history-page-size')?.addEventListener('change', event =
   historyPage = 1;
   refreshHistory();
 });
+
+/* ── History column chooser ────────────────────────────────────── */
+// The table has ten columns on a 1130px row; on a focused session a reader
+// may only care about Time/Status/Model/Tokens. This menu hides chosen columns
+// (nth-child CSS, so the pinned header/row contract is untouched) and stores
+// the choice as a view-state preference like every other filter.
+const HISTORY_COLUMNS = [
+  {key: 'time', n: 1, i18n: 'th.time'},
+  {key: 'status', n: 2, i18n: 'th.status'},
+  {key: 'model', n: 3, i18n: 'th.modelPlatform'},
+  {key: 'effort', n: 4, i18n: 'th.effort'},
+  {key: 'key', n: 5, i18n: 'th.keyHint'},
+  {key: 'tokens', n: 6, i18n: 'th.tokens'},
+  {key: 'cost', n: 7, i18n: 'th.cost'},
+  {key: 'ttft', n: 8, i18n: 'th.firstByte'},
+  {key: 'duration', n: 9, i18n: 'th.duration'},
+  {key: 'toks', n: 10, i18n: 'th.tokensPerSecond'},
+];
+let historyHiddenColumns = new Set();
+
+function applyHistoryColumns() {
+  const el = document.getElementById('history-table');
+  if (!el) return;
+  for (const col of HISTORY_COLUMNS) {
+    el.classList.toggle('hide-col-' + col.n, historyHiddenColumns.has(col.key));
+  }
+}
+
+function renderHistoryColumnsMenu() {
+  const list = document.getElementById('history-columns-list');
+  if (!list) return;
+  list.innerHTML = HISTORY_COLUMNS.map(col => `
+    <label class="history-column-option"><input type="checkbox" data-hcol="${col.key}" ${historyHiddenColumns.has(col.key) ? '' : 'checked'}><span data-i18n="${col.i18n}">${escapeHtml(t(col.i18n))}</span></label>
+  `).join('');
+  list.querySelectorAll('input[data-hcol]').forEach(input => {
+    input.addEventListener('change', () => {
+      if (input.checked) historyHiddenColumns.delete(input.dataset.hcol);
+      else historyHiddenColumns.add(input.dataset.hcol);
+      applyHistoryColumns();
+      syncViewState();
+    });
+  });
+}
+
+// Close the columns menu when a pointer press lands outside it. The menu is a
+// native <details>, so the summary handles open/close itself.
+document.addEventListener('pointerdown', event => {
+  const menu = document.getElementById('history-columns-menu');
+  if (menu && menu.open && !menu.contains(event.target)) menu.open = false;
+});
+
+function setHistoryHiddenColumns(keys) {
+  historyHiddenColumns = new Set((keys || '').split(',').map(k => k.trim()).filter(Boolean));
+  applyHistoryColumns();
+  renderHistoryColumnsMenu();
+  syncHistorySort();
+}
 
 /* ── History Sorting ───────────────────────────────────────────── */
 let currentSort = { field: 'start_time', dir: 'desc' };
@@ -5623,6 +5841,32 @@ modal?.addEventListener('close', function() {
 modal?.addEventListener('click', function(e) {
   if (e.target === modal) closeHistoryModal();
 });
+
+/* ── Keyboard shortcuts sheet ──────────────────────────────────── */
+const shortcutsModal = document.getElementById('shortcuts-modal');
+let shortcutsReturnFocus = null;
+
+function openShortcuts() {
+  if (!shortcutsModal) return;
+  if (document.querySelector('dialog[open]') || document.querySelector('.modal-overlay.visible')) return;
+  shortcutsReturnFocus = document.activeElement;
+  if (typeof shortcutsModal.showModal === 'function' && !shortcutsModal.open) shortcutsModal.showModal();
+  else shortcutsModal.classList.add('visible');
+}
+
+function closeShortcuts() {
+  if (!shortcutsModal) return;
+  if (shortcutsModal.open) shortcutsModal.close();
+  else shortcutsModal.classList.remove('visible');
+}
+
+shortcutsModal?.addEventListener('close', () => {
+  const target = shortcutsReturnFocus;
+  shortcutsReturnFocus = null;
+  if (target && typeof target.focus === 'function') target.focus();
+});
+shortcutsModal?.addEventListener('click', event => { if (event.target === shortcutsModal) closeShortcuts(); });
+document.getElementById('shortcuts-close')?.addEventListener('click', closeShortcuts);
 
 /* ── Command Palette ───────────────────────────────────────────── */
 const commandPalette = document.getElementById('command-palette');
@@ -5771,6 +6015,9 @@ function executeCommand(action) {
     case 'refresh':
       debouncedRefresh();
       break;
+    case 'shortcuts':
+      openShortcuts();
+      break;
   }
 }
 
@@ -5808,6 +6055,15 @@ document.addEventListener('keydown', function(e) {
     const tabs = ['overview', 'history', 'performance', 'fallback', 'analytics', 'quota', 'settings', 'fingerprint'];
     document.querySelector(`[data-tab="${tabs[parseInt(e.key) - 1]}"]`)?.click();
   }
+  // '?' opens the shortcut sheet when no field is focused.
+  if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (!['input', 'textarea', 'select'].includes(tag) && !document.activeElement?.isContentEditable) {
+      e.preventDefault();
+      if (shortcutsModal?.open) closeShortcuts();
+      else openShortcuts();
+    }
+  }
   // Escape to close modals (use if-else to ensure only one action)
   if (e.key === 'Escape') {
     // A nested control (CustomSelect, date popover) already handled Escape;
@@ -5815,6 +6071,8 @@ document.addEventListener('keydown', function(e) {
     if (e.defaultPrevented) return;
     if (commandPaletteOpen) {
       closeCommandPalette();
+    } else if (shortcutsModal?.open || shortcutsModal?.classList.contains('visible')) {
+      closeShortcuts();
     } else if (TestModule.testModal?.classList.contains('visible')) {
       TestModule.close();
     } else if (document.getElementById('catalog-modal')?.classList.contains('visible')) {
@@ -5985,14 +6243,32 @@ const FallbackModule = {
       const row = event.target.closest('.picker-row');
       if (row && row.dataset.key) this.chooseModel(row.dataset.key);
     });
+  },
+
+  // The fallback editor (its chains and the reachable-model listing behind the
+  // picker) is read once when the tab is first opened: a page that stays on
+  // Overview should not pay for /api/catalog/models?scope=all at boot.
+  ensureLoaded() {
+    if (this.loaded) return;
+    this.loaded = true;
     this.loadConfig();
   },
 
   async loadConfig() {
     try {
-      const r = await fetch('/api/proxy/config');
-      if (!r.ok) return;
-      const config = await r.json();
+      // The settings form already reads /api/proxy/config at boot into
+      // currentProxyConfig; reusing it spares a second identical request on
+      // every load. A deep link to #fallback activates before that read has
+      // landed, so wait for the in-flight boot read first; only when there is
+      // no read to wait on (its fetch failed, or a test calls this directly)
+      // fetch the document here.
+      if (!currentProxyConfig && proxyConfigLoad) await proxyConfigLoad;
+      let config = currentProxyConfig;
+      if (!config) {
+        const r = await fetch('/api/proxy/config');
+        if (!r.ok) return;
+        config = await r.json();
+      }
 
       // The picker offers what this instance can actually send to, which is the
       // proxy's own model listing - it already applies the routing rules and
@@ -6613,11 +6889,12 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /* ── Boot ──────────────────────────────────────────────────────── */
-loadProxyConfig();
 // Activate the tab from the URL hash (deep-link / refresh resume). Defaults
 // to overview when no hash is present. Deferred to a microtask so any
 // const modules (e.g. AnalyticsModule) defined later in this script have
 // been initialized — otherwise accessing them here hits a TDZ error.
+// The first proxy-config read belongs to the boot microtask below, after the
+// view state is applied.
 queueMicrotask(async () => {
   // The defaults are read before the URL is applied, so a link cannot become
   // the baseline its own parameters are measured against.
@@ -6636,12 +6913,26 @@ queueMicrotask(async () => {
   // making the URL the source of truth again.
   const {name, params} = parseViewHash(location.hash);
   applyViewState(params.toString() ? params : readSavedView());
+  // Started before activateTab so the fallback editor (which waits on this
+  // read) shares the one /api/proxy/config request instead of issuing its own.
+  loadProxyConfig();
+  // activateTab loads the visible tab's own data with the final view state
+  // for the first time. Nothing was requested before this point, so there is
+  // nothing for it to abort.
   activateTab(name);
   // The view state now owns the selects; the active-site note and the poll's
   // re-sync can run without racing the boot defaults. The seed already made
   // this call's select write a no-op in the common case.
   bootComplete = true;
+  applySelectableSites();
   applyActiveSite();
+  // Both boot reads above used the seed; from here on they fetch again.
+  seedSiteAnswer = null;
+  // Global reads that are not the visible tab's data: runtime switches and
+  // catalog age. The history tab is already loading through activateTab; its
+  // channel filter is synced by refreshHistory itself.
+  refreshConfig();
+  refreshCatalogAge();
   if (activeSitePending) {
     // One quick retry covers a slow first request; the 30s poll is the fallback.
     setTimeout(() => { if (activeSitePending) applyActiveSite(); }, 2000);
@@ -6996,8 +7287,17 @@ const FingerprintModule = {
       this.render();
       this.resumeForSelected();
     });
-    this.loadStatus();
+  },
+
+  // First activation of the fingerprint tab: the models and status are only
+  // read here, so an overview visit no longer pays for two never-seen requests.
+  // Later visits only refresh the status; the picker keeps its loaded models.
+  // The model fill must also survive a failed status read - both are fired
+  // without waiting on each other for that reason.
+  async ensureLoaded() {
+    if (this.models.length) return this.loadStatus();
     this.loadModels();
+    return this.loadStatus();
   },
 
   async loadStatus() {
@@ -7343,6 +7643,10 @@ const AnalyticsModule = {
     }
     document.getElementById('overview-provider')?.addEventListener('change', refreshOverviewUsage);
     document.getElementById('btn-refresh-overview')?.addEventListener('click', refreshOverviewUsage);
+    document.getElementById('btn-recent-all')?.addEventListener('click', () => activateTab('history'));
+    document.getElementById('recent-requests-list')?.addEventListener('click', event => {
+      if (event.target.closest?.('.recent-row')) activateTab('history');
+    });
     document.querySelectorAll('#analytics-breakdown-metric button').forEach(button => {
       button.addEventListener('click', () => {
         this.breakdownMetric = button.dataset.metric;

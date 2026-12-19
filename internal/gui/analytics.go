@@ -149,6 +149,22 @@ func (h *AnalyticsHandler) Summary(w http.ResponseWriter, r *http.Request) {
 		resp["last_minute"] = lastMinute
 		resp["today"] = today
 		resp["retained"] = retained
+		// previous is the same-length window that ends where this one starts,
+		// so the dashboard can show "vs. last period" deltas next to the KPIs.
+		// Snapped the same way Window() snaps, so the pair stays comparable.
+		previousStart := now.AddDate(0, 0, -2*days)
+		previousEnd := now.AddDate(0, 0, -days)
+		previousWindow, err := h.store.WindowBetween(previousStart, previousEnd)
+		if err != nil {
+			writeInternalError(w, "invalid analytics window", err)
+			return
+		}
+		previous, err := h.store.TokenSummary(r.Context(), previousWindow.ForProvider(provider))
+		if err != nil {
+			writeInternalError(w, "analytics unavailable", err)
+			return
+		}
+		resp["previous"] = previous
 	}
 	h.writeJSON(w, resp)
 }

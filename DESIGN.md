@@ -121,3 +121,38 @@ System font stack (`-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`):
 - Mobile/tablet layouts
 - Custom typography (uses system fonts)
 - Animation-heavy interactions
+
+---
+
+## Console 2.0 (dashboard redesign, 2026-12-19)
+
+The dashboard shell and surfaces were reworked on top of the original system. All
+original ids, `data-i18n` keys and accessibility contracts stay intact; the
+changes below are the visual language that now lives in the appended
+"Console 2.0" section of `internal/gui/assets/style.css`.
+
+- **Tokens**: `:root` keeps the dark palette (deepened: `--ui-bg #0d1320`,
+  `--ui-surface #151e2e`, `--ui-muted #b3c0d3` for WCAG AA contrast) and adds
+  layered radii/elevation tokens (`--ui-radius-sm/md/lg`, `--ui-elev-1/2`) and
+  tint tokens derived with `color-mix` so both themes share one source.
+- **Shell**: 236px sidebar with a left accent rail on the active tab, 60px
+  blurred header with a persistent command search field (`⌘K` remains the
+  shortcut; the compact ⌘K button returns below 960px), status pill.
+- **KPI cards**: 2px semantic top border per metric, 27px tabular figure with
+  the average beside it, and a period-over-period delta (`vs previous +34.2%`,
+  success rate in `pt`) fed by the new `previous` window in
+  `/api/analytics/summary?compare=1` (when the baseline is missing or empty the
+  delta is omitted).
+- **Tables**: sticky header cells (achieved by leaving the table wrapper out of
+  the scroll-container business so `position: sticky; top: 0` resolves against
+  the tab scroller), zebra-free hover tint, uppercase 11px column labels,
+  keyboard focus ring on rows.
+- **Charts/cards**: section headings carry a 3px indigo bar; daily cost bars use
+  a vertical gradient and hover lift; health rows use rounded pill tracks.
+- **Interaction**: KPI figures flash once when their value changes between
+  polls; `⌘1..⌘8` map to Overview..Fingerprint (⌘8 = Fingerprint); the command
+  palette includes "Go to Fingerprint" and has a blurred backdrop.
+- **Responsive**: under 960px the sidebar becomes a horizontal tab strip and the
+  header collapses the search field to the ⌘K button; under 640px KPI grids go
+  two-up, summary tiles two-up, and the history filter band stacks.
+- **Motion**: all new transitions respect `prefers-reduced-motion`.

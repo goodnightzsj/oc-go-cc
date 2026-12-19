@@ -42,6 +42,7 @@
   </aside>
   <header class="app-header" style="-webkit-app-region: drag">
     <div class="header-context"><span class="header-eyebrow" data-i18n="shell.console">Console</span><span aria-hidden="true">/</span><strong id="active-page-title" data-i18n="tab.overview">Overview</strong></div>
+    <button type="button" class="header-search" id="btn-header-search" onclick="openCommandPalette()" aria-label="Command palette" data-i18n-aria-label="cmd.paletteLabel" title="⌘K"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span data-i18n="search.short">Search</span><kbd>⌘K</kbd></button>
     <div class="header-actions" style="-webkit-app-region: no-drag">
       <div class="status-badge flex items-center gap-1.5" id="status-badge" role="status" aria-live="polite">
         <span class="status-dot" id="status-dot" aria-hidden="true"></span>
@@ -49,7 +50,7 @@
       </div>
       <span class="px-1.5 py-0.5 rounded bg-[#ff453a]/20 text-[#ff6b5e] font-medium" id="conn-stale" hidden role="alert"></span>
       <span class="px-1.5 py-0.5 rounded bg-[#ff9f0a]/20 text-[#ffb340] font-medium" id="active-site-note" hidden role="status"></span>
-      <button type="button" class="btn btn-small btn-icon" id="btn-command-palette" onclick="openCommandPalette()" aria-label="Command palette" data-i18n-aria-label="cmd.paletteLabel" title="⌘K">⌘K</button>
+      <button type="button" class="btn btn-small btn-icon header-cmd-btn" id="btn-command-palette" onclick="openCommandPalette()" aria-label="Command palette" data-i18n-aria-label="cmd.paletteLabel" title="⌘K">⌘K</button>
       <button type="button" class="btn btn-small" id="btn-lang-toggle" onclick="toggleLanguage()"><span data-i18n="lang.toggle">中文</span></button>
       <button type="button" class="btn btn-small btn-icon" id="btn-theme-toggle" data-theme-mode="system" aria-label="Switch color theme"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg><span class="sr-only" id="theme-action"></span></button>
     </div>
@@ -82,21 +83,25 @@
       <div class="metric-cell overview-metric">
         <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="metric.total">Upstream attempts</div>
         <div class="metric-value-row"><div class="metric-value" id="m-total">--</div><span class="metric-avg" id="m-total-avg"></span></div>
+        <div class="metric-delta" id="m-total-delta"></div>
         <div class="metric-note" id="m-total-note"></div>
       </div>
       <div class="metric-cell overview-metric">
         <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="analytics.totalTokens">Total Tokens</div>
         <div class="metric-value-row"><div class="metric-value" id="m-tokens">--</div><span class="metric-avg" id="m-tokens-avg"></span></div>
+        <div class="metric-delta" id="m-tokens-delta"></div>
         <div class="metric-note" id="m-tokens-note"></div>
       </div>
       <div class="metric-cell overview-metric">
         <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="history.successRate">Attempt success rate</div>
         <div class="metric-value-row"><div class="metric-value" id="m-success">--</div><span class="metric-avg" id="m-success-avg"></span></div>
+        <div class="metric-delta" id="m-success-delta"></div>
         <div class="metric-note" id="m-success-note"></div>
       </div>
       <div class="metric-cell overview-metric">
         <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="analytics.cost">Cost</div>
         <div class="metric-value-row"><div class="metric-value" id="m-cost">--</div><span class="metric-avg" id="m-cost-avg"></span></div>
+        <div class="metric-delta" id="m-cost-delta"></div>
         <div class="metric-note" id="m-cost-note" data-i18n="analytics.currencyUSD">USD</div>
       </div>
     </div>
@@ -392,6 +397,9 @@
         <div class="command-item" data-action="goto-analytics" role="option" id="cmd-goto-analytics">
           <span class="command-item-label" data-i18n="cmd.gotoAnalytics">Go to Analytics</span>
           <span class="command-item-shortcut"><kbd aria-keyshortcuts="Meta+5">⌘5</kbd></span>
+        </div>
+        <div class="command-item" data-action="goto-fingerprint" role="option" id="cmd-goto-fingerprint">
+          <span class="command-item-label" data-i18n="cmd.gotoFingerprint">Go to Fingerprint</span>
         </div>
         <div class="command-item" data-action="goto-quota" role="option" id="cmd-goto-quota">
           <span class="command-item-label" data-i18n="cmd.gotoQuota">Go to Quota</span>

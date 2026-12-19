@@ -441,6 +441,9 @@ const TRANSLATIONS = {
     'detail.unknown': 'Unknown',
     'detail.unavailable': 'Not available',
     'detail.error': 'Error',
+    'search.short': 'Search',
+    'overview.vsPrevious': 'vs previous',
+    'overview.pointsUnit': 'pt',
     'cmd.paletteLabel': 'Command palette',
     'cmd.placeholder': 'Type a command or search...',
     'cmd.searchLabel': 'Command search',
@@ -451,6 +454,7 @@ const TRANSLATIONS = {
     'cmd.gotoPerformance': 'Go to Performance',
     'cmd.gotoFallback': 'Go to Fallback',
     'cmd.gotoAnalytics': 'Go to Analytics',
+    'cmd.gotoFingerprint': 'Go to Fingerprint',
     'cmd.gotoSettings': 'Go to Settings',
     'cmd.refreshData': 'Refresh Data',
     'metric.total': 'Upstream attempts',
@@ -1171,6 +1175,9 @@ const TRANSLATIONS = {
     'detail.unknown': '未知',
     'detail.unavailable': '暂无记录',
     'detail.error': '错误信息',
+    'search.short': '搜索',
+    'overview.vsPrevious': '较上期',
+    'overview.pointsUnit': '个百分点',
     'cmd.paletteLabel': '命令面板',
     'cmd.placeholder': '输入命令或搜索...',
     'cmd.searchLabel': '命令搜索',
@@ -1181,6 +1188,7 @@ const TRANSLATIONS = {
     'cmd.gotoPerformance': '前往性能',
     'cmd.gotoFallback': '前往降级策略',
     'cmd.gotoAnalytics': '前往用量分析',
+    'cmd.gotoFingerprint': '前往模型指纹',
     'cmd.gotoSettings': '前往设置',
     'cmd.refreshData': '刷新数据',
     'metric.total': '上游尝试数',
@@ -2697,7 +2705,8 @@ function clearOverviewUsage(loading = false) {
     document.getElementById(id + '-note').textContent = '';
   });
   ['overview-generated', 'overview-latency'].forEach(id => { document.getElementById(id).textContent = ''; });
-  ['m-total-avg', 'm-tokens-avg', 'm-cost-avg', 'm-success-avg', 'overview-provider-distribution-count', 'overview-model-distribution-count'].forEach(id => {
+  ['m-total-avg', 'm-tokens-avg', 'm-cost-avg', 'm-success-avg', 'overview-provider-distribution-count', 'overview-model-distribution-count',
+   'm-total-delta', 'm-tokens-delta', 'm-success-delta', 'm-cost-delta'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.textContent = '';
   });
@@ -2726,7 +2735,15 @@ function renderOverviewUsage(data, trend, latency) {
   const compactTotal = item => hasUsageTokens(item) ? fmtTok(totalUsageTokens(item)) : '—';
   const set = (id, value) => {
     const el = document.getElementById(id);
-    if (el) el.textContent = value;
+    if (!el) return;
+    // A value that moved since the last poll flashes once so a live counter
+    // reads as alive without a spinner. Classes are removed on animation end.
+    if (el.textContent !== value && el.textContent !== '--' && el.textContent !== '…') {
+      el.classList.remove('value-flash');
+      void el.offsetWidth;
+      el.classList.add('value-flash');
+    }
+    el.textContent = value;
   };
   set('m-total', fmt(summary.total_requests));
   set('m-cost', fmtAggregateCost(summary));
@@ -2776,6 +2793,39 @@ function renderOverviewUsage(data, trend, latency) {
   set('overview-latency', Number(latency?.avg_latency_ms || 0) > 0
     ? `· ${t('analytics.avgLatency')} ${fmtDuration(latency.avg_latency_ms)}`
     : '');
+
+  // Period over period: compare the current window with the previous one of the
+  // same length when the server supplied it (compare=1). Shown as a quiet
+  // caption under the figure; hidden when the baseline is missing or empty so
+  // a first-time window does not read as a 100% collapse.
+  const previous = data.previous && Number(data.previous.total_requests || 0) > 0 ? data.previous : null;
+  const renderDelta = (id, current, prior, opts = {}) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!previous || prior == null || !Number.isFinite(Number(prior)) || !Number.isFinite(Number(current))) {
+      el.textContent = '';
+      el.className = 'metric-delta';
+      return;
+    }
+    const cur = Number(current), prev = Number(prior);
+    const prefix = t('overview.vsPrevious');
+    if (opts.points) {
+      const diff = (cur - prev) * 100;
+      const dir = diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : 'flat';
+      el.className = 'metric-delta ' + (diff >= 0 ? 'is-good' : 'is-bad');
+      el.textContent = `${prefix} ${diff > 0 ? '+' : ''}${diff.toFixed(1)} ${t('overview.pointsUnit')}`;
+      return;
+    }
+    if (prev === 0) { el.textContent = ''; el.className = 'metric-delta'; return; }
+    const pct = (cur - prev) / prev * 100;
+    const dir = pct > 0.5 ? 'up' : pct < -0.5 ? 'down' : 'flat';
+    el.className = 'metric-delta ' + (opts.good === false ? (pct > 0 ? 'is-bad' : 'is-good') : (opts.good ? (pct >= 0 ? 'is-good' : 'is-bad') : dir));
+    el.textContent = `${prefix} ${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+  };
+  renderDelta('m-total-delta', summary.total_requests, previous && previous.total_requests);
+  renderDelta('m-tokens-delta', total, previous && (Number(previous.input_tokens || 0) + Number(previous.output_tokens || 0) + Number(previous.cache_read_tokens || 0) + Number(previous.cache_creation_tokens || 0)));
+  renderDelta('m-success-delta', summary.success_rate, previous && previous.success_rate, {points: true});
+  renderDelta('m-cost-delta', summary.est_cost_usd, previous && previous.est_cost_usd);
 
   const withTotal = items => (items || []).map(item => ({
     ...item,
@@ -5709,6 +5759,9 @@ function executeCommand(action) {
     case 'goto-analytics':
       document.querySelector('[data-tab="analytics"]').click();
       break;
+    case 'goto-fingerprint':
+      document.querySelector('[data-tab="fingerprint"]').click();
+      break;
     case 'goto-quota':
       document.querySelector('[data-tab="quota"]').click();
       break;
@@ -5749,10 +5802,10 @@ document.addEventListener('keydown', function(e) {
       document.getElementById('history-search')?.focus();
     }
   }
-  // Tab shortcuts: Cmd/Ctrl + 1..7
-  if ((e.metaKey || e.ctrlKey) && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
+  // Tab shortcuts: Cmd/Ctrl + 1..8
+  if ((e.metaKey || e.ctrlKey) && ['1', '2', '3', '4', '5', '6', '7', '8'].includes(e.key)) {
     e.preventDefault();
-    const tabs = ['overview', 'history', 'performance', 'fallback', 'analytics', 'quota', 'settings'];
+    const tabs = ['overview', 'history', 'performance', 'fallback', 'analytics', 'quota', 'settings', 'fingerprint'];
     document.querySelector(`[data-tab="${tabs[parseInt(e.key) - 1]}"]`)?.click();
   }
   // Escape to close modals (use if-else to ensure only one action)

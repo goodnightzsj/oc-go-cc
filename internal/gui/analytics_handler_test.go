@@ -157,3 +157,53 @@ func TestAnalyticsRejectsInvalidRangeAndGranularity(t *testing.T) {
 		}
 	}
 }
+
+// A compare request also reports the window that ended when the current one
+// started, so the dashboard can show period-over-period deltas.
+func TestAnalyticsSummaryCompareReportsPreviousWindow(t *testing.T) {
+	db, err := storage.Open(storage.Config{DatabasePath: filepath.Join(t.TempDir(), "analytics.db")})
+	if err != nil {
+		t.Fatalf("open storage: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	now := time.Now().UTC().Truncate(time.Minute)
+	requests := storage.NewRequests(db)
+	for _, record := range []history.RequestRecord{
+		{ID: "current", StartTime: now.Add(-time.Hour), Model: "model-a", Provider: "platform-a",
+			InputTokens: 10, OutputTokens: 2, CostKnown: true, CostUSD: 0.25, Success: true},
+		{ID: "previous", StartTime: now.AddDate(0, 0, -8), Model: "model-a", Provider: "platform-a",
+			InputTokens: 20, OutputTokens: 4, CostKnown: true, CostUSD: 0.75, Success: true},
+	} {
+		if err := requests.Insert(record); err != nil {
+			t.Fatalf("insert %s: %v", record.ID, err)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	NewAnalyticsHandler(db).Summary(recorder, httptest.NewRequest("GET", "/api/analytics/summary?days=7&compare=1", nil))
+	if recorder.Code != 200 {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		Summary  storage.TokenSummary  `json:"summary"`
+		Previous *storage.TokenSummary `json:"previous"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Summary.TotalRequests != 1 {
+		t.Fatalf("current window requests = %d, want 1", response.Summary.TotalRequests)
+	}
+	if response.Previous == nil || response.Previous.TotalRequests != 1 || response.Previous.EstCostUSD != 0.75 {
+		t.Fatalf("previous window = %+v, want the single 8-day-old request", response.Previous)
+	}
+	// Without compare the extra window is not computed.
+	plainRecorder := httptest.NewRecorder()
+	NewAnalyticsHandler(db).Summary(plainRecorder, httptest.NewRequest("GET", "/api/analytics/summary?days=7", nil))
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(plainRecorder.Body.Bytes(), &fields); err != nil {
+		t.Fatalf("decode plain response: %v", err)
+	}
+	if _, ok := fields["previous"]; ok {
+		t.Fatal("previous is reported without compare=1")
+	}
+}

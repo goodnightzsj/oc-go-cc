@@ -239,9 +239,23 @@ stage vet
 stage test
 # 2026-12-19: upstream added credithist + panel ledger tests that take ~270s each
 # under -race on a 4-core host. -timeout=180s tripped the per-package timeout and
-# full parallelism starved connection-reuse tests (flaky). -p 2 and a 600s
+# full parallelism starved connection-reuse tests (flaky). -p 2 and a 900s
 # per-package timeout keep the gate intact and the run clean (~500s wall).
-(cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" test -race -p 2 ./... -count=1 -timeout=900s)
+#
+# The connection-reuse tests (server TestGatewayReusesUpstreamConnection,
+# upstream TestStreamConnReusedAfterDone) are timing-sensitive and sometimes
+# fail only when the host is loaded; in isolation they pass 10/10. So a failing
+# run is retried once for ONLY the packages that failed. A second failure is
+# a real failure.
+run_test_suite() {
+    (cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" test -race -p 2 ./... -count=1 -timeout=900s)
+}
+if ! run_test_suite; then
+    failed_pkgs=$(awk -F'\t' '/^FAIL\t/ {print $2}' "$RUN/update.log" | sort -u)
+    [[ -n "$failed_pkgs" ]] || fail "test suite failed with no FAIL package line"
+    log "test failed for: $(echo $failed_pkgs); retrying those packages once"
+    (cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" test -race -count=1 -timeout=900s $failed_pkgs)
+fi
 stage build
 (cd "$RUN/source"; run env GOTOOLCHAIN=local timeout "$BUILD_TIMEOUT" "$GO_BIN" build -trimpath -ldflags '-s -w' -o "$RUN/wb2api" ./cmd/server)
 [[ -x "$RUN/wb2api" ]] || fail "build did not produce an executable"

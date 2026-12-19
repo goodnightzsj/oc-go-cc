@@ -127,5 +127,7 @@ CI与共享release validate现显式运行 `WB2A_TEST_PORTABLE=0 bash ops/workbu
 2026-12-19 补丁重建（基线 `9577125`，上游 12-11 之后前进 101 个提交）。新补丁 sha256 `b10cc12a24d6a4066efc2a710c2527b173eee05c044212392e42aa820bbd36eb`（9 文件 376+），旧补丁备份 `local.patch.bak-2196a275-20261218T220614Z`。
 
 - 冲突两处：`cmd/server/main.go`（`restartRequiredFields` 里 `changed("resin")` 的锚点被上游的 `upstream.model_idle_timeout_seconds` 等新行挪位）与 `internal/scheduler/scheduler_test.go`（上游新增 `os`/`path/filepath`/`sync` import 及 PR #361 的余额分档测试）。两处都按新上游重新锚定，其余 7 文件原样应用。
-- `update.sh`：测试门禁从 `test -race ./... -timeout=180s` 改为 `test -race -p 2 ./... -timeout=900s`，`BUILD_TIMEOUT` 默认 900 → 1800。原因：上游新增 credithist/panel 账本测试在 4 核机上 -race 单包要 240–540s（满载时），180s 必超时；全并发会把 conn-reuse 类测试挤成偶发失败。
+- `update.sh`：测试门禁从 `test -race ./... -timeout=180s` 改为 `test -race -p 2 ./... -timeout=900s`，`BUILD_TIMEOUT` 默认 900 → 1800；整套失败时只对 FAIL 的包重试一次（`TestGatewayReusesUpstreamConnection`、`TestStreamConnReusedAfterDone`、`TestWaitChildHealthy` 等计时敏感测试在高负载主机上会偶发失败，隔离重跑稳定通过）。原因：上游新增 credithist/panel 账本测试在 4 核机上 -race 单包要 240–540s（满载时），180s 必超时；全并发会把 conn-reuse 类测试挤成偶发失败。
 - 说明：12-11 至 12-18 期间 update.sh 每小时在 `git apply` 处失败（61 次），线上一直是 0d040ef，服务本身未受影响。
+
+部署结果：`9577125` + patch `b10cc12a…`，二进制 sha256 `7b81b857…`，`last-check` stage=cleanup result=succeeded，workbuddy2api active、healthz 200（healthy 7）。

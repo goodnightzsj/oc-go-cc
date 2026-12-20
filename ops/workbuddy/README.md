@@ -131,3 +131,10 @@ CI与共享release validate现显式运行 `WB2A_TEST_PORTABLE=0 bash ops/workbu
 - 说明：12-11 至 12-18 期间 update.sh 每小时在 `git apply` 处失败（61 次），线上一直是 0d040ef，服务本身未受影响。
 
 部署结果：`9577125` + patch `b10cc12a…`，二进制 sha256 `7b81b857…`，`last-check` stage=cleanup result=succeeded，workbuddy2api active、healthz 200（healthy 7）。
+
+2026-12-20 巡检（未部署，无补丁改动）。上游 `origin/main` 为 `409d86f89a7e5399d44593e3273da36e6b45273c`（今日 09:14 新增 `b973708` 与 `409d86f`，基线 `ef88b1c`），旧补丁 `b10cc12a24d6a4066efc2a710c2527b173eee05c044212392e42aa820bbd36eb` 在 `/root/wb2-rebuild` 检出后 `git apply --check` 干净通过，无需重基。
+
+- **门禁未过，线上保持 `ef88b1c` / patch `b10cc12a` / binary `d60b7bf4`**：`last-check.json` 为 `stage=test result=failed exit_code=1`（13:21:32 的 timer 运行，13:43:22 结束；12:21 那次同样失败）。整套 `go test -race -p 2 ./...` 失败包为 `internal/server`、`internal/upstream`，只对失败包重试一次后仍失败。
+- **失败测试**：重试阶段 `internal/server` 的 `TestFetchDynamicModelsFallsBackToStaleSnapshot`（`race detected during execution of test`）与首轮 `TestGatewayReusesUpstreamConnection/direct`、`TestGatewayReusesUpstreamConnection/proxied`（`后 3 个连续请求又新开了 1 条上游连接`）、`internal/upstream` 的 `TestStreamConnReusedAfterDone`（`第 2 次流式请求没有复用连接`）。前三次（06:34/07:38/08:42）还出现 `Test6004ModelFirstSecondAccountKeepsChain` 与 `TestHeadKeepaliveTicksUntilFirstFrame`。
+- **定性**：`TestFetchDynamicModelsFallsBackToStaleSnapshot` 是上游 `963af34`（12-19 16:25）新增的测试；`callback` 闭包里的 `calls++` 被 `FetchModels` 并发启动的 `fetchEnterpriseModels` 与 `fetchV3Models` 同时读写，`-race` 必红，与本地补丁无关。本地在 `/root/wb2-rebuild` 用同版本 Go1.27.3 跑 `go test -race -run TestFetchDynamicModelsFallsBackToStaleSnapshot ./internal/server` 同样复现。连接复用类失败是 4 核 / load≈10–27 主机上的负载敏感项（隔离重跑通过）。
+- **建议**：等上游修复该测试的数据竞争（或在确认安全后把它加入 update.sh 重试/豁免，但当前机制下它是必败项）；在修好前 `wb2api-update` 会每小时继续失败，线上服务正常（`workbuddy2api active`、`/healthz` 200 healthy 7）。本地 `ops/workbuddy/local.patch` 仍是 11-19 的旧快照（`5e6038ee…`），与线上 `b10cc12a…` 不一致，未改动。

@@ -450,6 +450,7 @@ const TRANSLATIONS = {
     'overview.recent': 'Recent requests',
     'overview.viewAll': 'View all',
     'overview.recentEmpty': 'No requests yet',
+    'overview.drillHint': 'View matching requests in History',
     'overview.recentNow': 'just now',
     'overview.pointsUnit': 'pt',
     'cmd.paletteLabel': 'Command palette',
@@ -1201,6 +1202,7 @@ const TRANSLATIONS = {
     'overview.recent': '最近请求',
     'overview.viewAll': '查看全部',
     'overview.recentEmpty': '暂无请求',
+    'overview.drillHint': '在历史请求中查看匹配请求',
     'overview.recentNow': '刚刚',
     'overview.pointsUnit': '个百分点',
     'cmd.paletteLabel': '命令面板',
@@ -3424,7 +3426,7 @@ function renderCompactBreakdown(id, items, dimension) {
     const label = item.provider ? `${name} (${item.provider})` : name;
     const value = Number(item[metricKey] || 0);
     return `
-    <div class="compact-breakdown-row">
+    <div class="compact-breakdown-row" role="button" tabindex="0" data-dimension="${escapeHtml(dimension)}" data-name="${escapeHtml(item.name || '')}" title="${escapeHtml(t('overview.drillHint'))}">
       <i class="compact-breakdown-fill" style="width:${Math.max(value > 0 ? 2 : 0, value / total * 100).toFixed(1)}%"></i>
       <span class="compact-breakdown-name">${escapeHtml(label)}</span>
       <span class="compact-breakdown-stat"><strong>${Number(item.requests || 0).toLocaleString('en-US')}</strong><small>${t('analytics.requests')}</small></span>
@@ -3432,6 +3434,19 @@ function renderCompactBreakdown(id, items, dimension) {
       <span class="compact-breakdown-stat" title="${escapeHtml(costCoverageNote(item))}"><strong>${fmtAggregateCost(item)}</strong><small>${t('analytics.cost')}</small></span>
     </div>`;
   }).join('');
+}
+
+// filterHistoryByBreakdown narrows the History view to the dimension the
+// clicked summary breakdown row belongs to (model, provider, scenario).
+function filterHistoryByBreakdown(dimension, name) {
+  if (!name) return;
+  const control = { model: 'model-filter', provider: 'provider-filter', scenario: 'scenario-filter' }[dimension];
+  if (!control) return;
+  if (dimension === 'provider') setViewPlatform(name);
+  else document.getElementById(control).value = name;
+  syncAdvancedFilters(false);
+  scheduleHistoryRefresh({type: 'change'});
+  syncViewState();
 }
 
 // setSegmentedSelection marks one button of a segmented control as selected,
@@ -4248,6 +4263,18 @@ function costSourceLabel(source) {
 function viewProviderHistory(provider) {
   resetHistoryFilters(false);
   setViewPlatform(provider);
+  activateTab('history');
+  syncViewState();
+}
+
+// viewDistributionHistory opens the History tab narrowed to one breakdown row -
+// a platform, and the model on a model row. The model filter is exact equality
+// server-side, which is what the analytics breakdown groups by.
+function viewDistributionHistory(provider, model) {
+  resetHistoryFilters(false);
+  if (provider) setViewPlatform(provider);
+  const modelInput = document.getElementById('model-filter');
+  if (model && modelInput) modelInput.value = model;
   activateTab('history');
   syncViewState();
 }
@@ -5729,6 +5756,21 @@ document.getElementById('provider-filter')?.addEventListener('change', () => {
 });
 document.getElementById('channel-filter')?.addEventListener('change', scheduleHistoryRefresh);
 document.getElementById('history-reset')?.addEventListener('click', () => resetHistoryFilters());
+for (const id of ['history-model-breakdown', 'history-provider-breakdown', 'history-scenario-breakdown']) {
+  const root = document.getElementById(id);
+  if (!root) continue;
+  const activate = event => {
+    const row = event.target.closest?.('.compact-breakdown-row');
+    if (row) filterHistoryByBreakdown(row.dataset.dimension || '', row.dataset.name || '');
+  };
+  root.addEventListener('click', activate);
+  root.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      activate(event);
+    }
+  });
+}
 document.getElementById('history-page-size')?.addEventListener('change', event => {
   const nextSize = Number(event.target.value);
   if (![25, 50, 100].includes(nextSize)) return;
@@ -7800,6 +7842,22 @@ const AnalyticsModule = {
       const row = event.target.closest?.('.recent-row');
       if (row) openRecentRequest(row.dataset.id);
     });
+    for (const id of ['overview-provider-distribution', 'overview-model-distribution', 'provider-distribution']) {
+      document.getElementById(id)?.addEventListener('click', event => {
+        const row = event.target.closest?.('.analytics-distribution-row');
+        if (row) viewDistributionHistory(row.dataset.provider || '', row.dataset.model || '');
+      });
+    }
+    for (const id of ['analytics-model-tbody', 'quota-local-model-tbody']) {
+      document.getElementById(id)?.addEventListener('click', event => {
+        const row = event.target.closest?.('.drill-row');
+        if (row) viewDistributionHistory(row.dataset.provider || '', row.dataset.model || '');
+      });
+    }
+    document.getElementById('platform-health-rows')?.addEventListener('click', event => {
+      const link = event.target.closest?.('.platform-health-link');
+      if (link) viewProviderHistory(link.dataset.provider || '');
+    });
     document.querySelectorAll('#analytics-breakdown-metric button').forEach(button => {
       button.addEventListener('click', () => {
         this.breakdownMetric = button.dataset.metric;
@@ -8260,7 +8318,7 @@ const AnalyticsModule = {
       return `<div class="platform-health-row" data-provider="${escapeHtml(provider)}">
         <div class="platform-health-name">
           <span class="status-dot platform-health-breaker ${breaker.className}" title="${escapeHtml(breaker.label)}" role="img" aria-label="${escapeHtml(breaker.label)}"></span>
-          <span title="${escapeHtml(providerLabel(provider))}">${escapeHtml(providerLabel(provider))}</span>
+          <button type="button" class="platform-health-link" data-provider="${escapeHtml(provider)}" title="${escapeHtml(t('overview.drillHint'))}">${escapeHtml(providerLabel(provider))}</button>
         </div>
         <div class="platform-health-track"><span style="width:${pct == null ? 0 : Math.max(pct > 0 ? 2 : 0, pct).toFixed(1)}%;--platform-health-color:${successColor(level)}"></span></div>
         <div class="platform-health-value" style="color:${successColor(level)}">${pct == null ? '—' : pct.toFixed(1) + '%'}</div>
@@ -8312,11 +8370,14 @@ const AnalyticsModule = {
       const value = Number(item[valueKey] || 0);
       const share = value / total * 100;
       const meta = `${Number(item.requests || 0).toLocaleString('en-US')} ${t('analytics.requests')} · ${fmtTok(item.total_tokens)} Token · ${fmtAggregateCost(item)}`;
-      return `<div class="analytics-distribution-row" data-provider="${escapeHtml(item.provider || '')}">
+      // Each row drills into History filtered to the platform (and the model,
+      // for a model row): a breakdown row was a dead end, and the question
+      // "what are these requests" is one click away.
+      return `<button type="button" class="analytics-distribution-row" data-provider="${escapeHtml(item.provider || '')}" data-model="${dimension === 'model' ? escapeHtml(rawLabel || '') : ''}" title="${escapeHtml(t('overview.drillHint'))}">
         <div class="analytics-distribution-label"><span title="${escapeHtml(label)}">${escapeHtml(label)}</span><strong>${valueKey === 'cost_usd' ? fmtAggregateCost(item) : formatValue(value)}</strong></div>
         <div class="analytics-distribution-track"><span style="width:${Math.max(value > 0 ? 2 : 0, value / max * 100).toFixed(1)}%;--distribution-color:${providerColor(item.provider)}"></span></div>
         <small title="${escapeHtml(costCoverageNote(item))}">${meta}${incompleteCost ? '' : ` · ${share.toFixed(1)}%`}</small>
-      </div>`;
+      </button>`;
     }).join('');
   },
 
@@ -8548,7 +8609,7 @@ const AnalyticsModule = {
       const prompt=Number(item.input_tokens||0)+Number(item.cache_read_tokens||0)+Number(item.cache_creation_tokens||0);
       const rate=prompt>0?Number(item.cache_read_tokens||0)/prompt*100:0;
       const tps=fmtGenerationThroughput(item.generation_tokens_per_second);
-      return `<tr data-provider="${escapeHtml(item.provider || '')}"><td><code title="${escapeHtml(item.model || '')}">${escapeHtml(item.model||t('detail.unknown'))}</code><br><small>${escapeHtml(providerLabel(item.provider))}</small></td><td>${Number(item.requests||0).toLocaleString('en-US')}</td><td>${prompt>0?rate.toFixed(1)+'%':'—'}</td><td>${totalUsageTokens(item).toLocaleString('en-US')}</td><td title="${escapeHtml(generationThroughputHint(item, item.tokens_per_second))}">${tps}</td><td title="${escapeHtml(costCoverageNote(item))}">${fmtAggregateCost(item)}</td></tr>`;
+      return `<tr data-provider="${escapeHtml(item.provider || '')}" data-model="${escapeHtml(item.model || '')}" class="drill-row" title="${escapeHtml(t('overview.drillHint'))}"><td><code title="${escapeHtml(item.model || '')}">${escapeHtml(item.model||t('detail.unknown'))}</code><br><small>${escapeHtml(providerLabel(item.provider))}</small></td><td>${Number(item.requests||0).toLocaleString('en-US')}</td><td>${prompt>0?rate.toFixed(1)+'%':'—'}</td><td>${totalUsageTokens(item).toLocaleString('en-US')}</td><td title="${escapeHtml(generationThroughputHint(item, item.tokens_per_second))}">${tps}</td><td title="${escapeHtml(costCoverageNote(item))}">${fmtAggregateCost(item)}</td></tr>`;
     }).join('') || `<tr><td colspan="6" class="empty-state">${t('analytics.noData')}</td></tr>`;
   },
 

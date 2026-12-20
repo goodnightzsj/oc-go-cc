@@ -170,3 +170,82 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// A breakdown row used to be a dead end: clicking a model or platform in the
+// overview distribution did nothing. The rows are buttons now that open the
+// History tab narrowed to that platform (and the model on a model row).
+func TestDistributionRowsDrillIntoHistory(t *testing.T) {
+	runPlatformBehavior(t, navigationBehaviorDOMScript+`
+async function checks() {
+  await bootView();
+  const get = id => document.getElementById(id);
+  for (const id of VIEW_CONTROLS.platform) {
+    get(id).options = ['', ...visiblePlatforms].map(value => ({value, disabled:false}));
+  }
+  captureViewDefaults();
+  const clickRow = (containerId, dataset) => {
+    const row = {dataset, closest: sel => sel === '.analytics-distribution-row' ? row : null};
+    const container = get(containerId);
+    for (const handler of container.listeners.click || []) handler({target: row});
+  };
+  get('model-filter').value = 'stale-model';
+  get('history-search').value = 'stale-q';
+  clickRow('overview-model-distribution', {provider: 'opencode-go', model: 'glm-5.2'});
+  assert.equal(activeTab, 'history', 'the History tab opens');
+  assert.equal(get('provider-filter').value, 'opencode-go', 'the platform filter follows the row');
+  assert.equal(get('model-filter').value, 'glm-5.2', 'the model filter follows a model row');
+  assert.equal(get('history-search').value, '', 'other filters reset');
+
+  clickRow('provider-distribution', {provider: 'commandcode', model: ''});
+  assert.equal(get('provider-filter').value, 'commandcode');
+  assert.equal(get('model-filter').value, '', 'a provider row clears the model filter');
+
+  // The analytics model details table rows drill the same way.
+  const tableRow = get('analytics-model-tbody');
+  const row = {dataset: {provider: 'opencode-go', model: 'qwen3.6-plus'}, closest: sel => sel === '.drill-row' ? row : null};
+  for (const handler of tableRow.listeners.click || []) handler({target: row});
+  assert.equal(activeTab, 'history');
+  assert.equal(get('model-filter').value, 'qwen3.6-plus', 'a model details row filters history to that model');
+  assert.equal(get('provider-filter').value, 'opencode-go');
+
+  // A Platform health row's platform name opens History filtered to that platform.
+  get('model-filter').value = 'stale';
+  const link = {dataset: {provider: 'workbuddy'}, closest: sel => sel === '.platform-health-link' ? link : null};
+  const healthRows = get('platform-health-rows');
+  for (const handler of healthRows.listeners.click || []) handler({target: link});
+  assert.equal(activeTab, 'history');
+  assert.equal(get('provider-filter').value, 'workbuddy', 'the platform health link filters history to that platform');
+  assert.equal(get('model-filter').value, '', 'other filters reset');
+}
+`+platformBehaviorRunScript)
+}
+
+// The History tab's "Distribution details" rows narrow the same History view:
+// a model row sets the model filter, a scenario row the scenario filter and a
+// platform row the platform. The earlier behaviour was a row that looked like
+// data but ignored clicks.
+func TestHistoryBreakdownRowsNarrowTheView(t *testing.T) {
+	runPlatformBehavior(t, navigationBehaviorDOMScript+`
+async function checks() {
+  await bootView();
+  const get = id => document.getElementById(id);
+  for (const id of VIEW_CONTROLS.platform) {
+    get(id).options = ['', ...visiblePlatforms].map(value => ({value, disabled:false}));
+  }
+  captureViewDefaults();
+  const click = (dimension, name) => {
+    const row = {dataset: {dimension, name}, closest: sel => sel === '.compact-breakdown-row' ? row : null};
+    const root = get('history-' + dimension + '-breakdown');
+    for (const handler of root.listeners.click || []) handler({target: row});
+  };
+  click('model', 'glm-5.2');
+  assert.equal(get('model-filter').value, 'glm-5.2', 'a model row sets the model filter');
+  assert.equal(historyQueryParams().get('model'), 'glm-5.2');
+  click('scenario', 'think');
+  assert.equal(get('scenario-filter').value, 'think', 'a scenario row sets the scenario filter');
+  click('provider', 'commandcode');
+  assert.equal(get('provider-filter').value, 'commandcode', 'a platform row switches the platform filter');
+  assert.equal(historyQueryParams().get('provider'), 'commandcode');
+}
+`+platformBehaviorRunScript)
+}

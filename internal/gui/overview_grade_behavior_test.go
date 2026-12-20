@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -216,6 +217,54 @@ async function checks() {
   assert.equal(activeTab, 'history');
   assert.equal(get('provider-filter').value, 'workbuddy', 'the platform health link filters history to that platform');
   assert.equal(get('model-filter').value, '', 'other filters reset');
+}
+`+platformBehaviorRunScript)
+}
+
+// Recent feed rows and the model details rows look and behave like buttons
+// with a pointer, but were not reachable or activatable from the keyboard.
+// Enter and Space on a focused row must do what a click does.
+func TestRowDrillDownsWorkFromTheKeyboard(t *testing.T) {
+	app, err := assets.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPlatformBehavior(t, navigationBehaviorDOMScript+`
+async function checks() {
+  const appSource = `+fmt.Sprintf("%q", app)+`;
+  await bootView();
+  const get = id => document.getElementById(id);
+  for (const id of VIEW_CONTROLS.platform) {
+    get(id).options = ['', ...visiblePlatforms].map(value => ({value, disabled:false}));
+  }
+  captureViewDefaults();
+  const press = (containerId, row, key) => {
+    let prevented = false;
+    for (const handler of get(containerId).listeners.keydown || []) handler({key, target: row, preventDefault: () => { prevented = true; }});
+    return prevented;
+  };
+  const recent = {dataset: {id: 'rec-kbd'}, closest: sel => sel === '.recent-row' ? recent : null};
+  allHistory = [];
+  get('history-search').value = '';
+  assert.equal(press('recent-requests-list', recent, 'Tab'), false, 'other keys are left alone');
+  assert.equal(press('recent-requests-list', recent, 'Enter'), true, 'Enter on a recent row is handled');
+  assert.equal(activeTab, 'history', 'Enter on a recent row opens History');
+  assert.equal(get('history-search').value, 'rec-kbd', 'Enter narrows to the row record');
+  get('history-search').value = '';
+  assert.equal(press('recent-requests-list', recent, ' '), true, 'Space on a recent row is handled');
+  assert.equal(get('history-search').value, 'rec-kbd', 'Space narrows to the row record');
+
+  const drill = {dataset: {provider: 'opencode-go', model: 'qwen3.6-plus'}, closest: sel => sel === '.drill-row' ? drill : null};
+  assert.equal(press('analytics-model-tbody', drill, 'Enter'), true, 'Enter on a model details row is handled');
+  assert.equal(get('model-filter').value, 'qwen3.6-plus', 'Enter on a model details row filters history');
+  get('model-filter').value = '';
+  assert.equal(press('quota-local-model-tbody', drill, ' '), true, 'Space on a ledger row is handled');
+  assert.equal(get('model-filter').value, 'qwen3.6-plus', 'Space on a ledger row filters history');
+  assert.equal(get('provider-filter').value, 'opencode-go');
+
+  // The rendered markup must put the rows in the tab order.
+  assert.match(appSource, /<li class="recent-row" role="button" tabindex="0"/, 'recent rows are in the tab order');
+  assert.match(appSource, /class="drill-row" tabindex="0"/, 'model details rows are in the tab order');
 }
 `+platformBehaviorRunScript)
 }

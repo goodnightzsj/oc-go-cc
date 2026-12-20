@@ -3041,7 +3041,7 @@ function renderRecentRequests(items, loading = false) {
     const statusLabel = ok === 'ok' ? t('badge.success') : ok === 'fail' ? t('badge.fail') : t('detail.unknown');
     const tokens = Number(item.total_tokens || 0);
     const cost = item.cost_usd != null ? fmtCost(item.cost_usd) : '—';
-    return `<li class="recent-row" data-id="${escapeHtml(item.id || '')}">
+    return `<li class="recent-row" role="button" tabindex="0" data-id="${escapeHtml(item.id || '')}">
       <span class="recent-dot is-${ok}" title="${escapeHtml(statusLabel)}" role="img" aria-label="${escapeHtml(statusLabel)}"></span>
       <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}</span></span>
       <span class="recent-time" title="${escapeHtml(item.start_time || '')}">${escapeHtml(fmtRelativeTime(item.start_time))}</span>
@@ -7846,9 +7846,16 @@ const AnalyticsModule = {
     document.getElementById('overview-provider')?.addEventListener('change', refreshOverviewUsage);
     document.getElementById('btn-refresh-overview')?.addEventListener('click', refreshOverviewUsage);
     document.getElementById('btn-recent-all')?.addEventListener('click', () => activateTab('history'));
-    document.getElementById('recent-requests-list')?.addEventListener('click', event => {
+    const openRecent = event => {
       const row = event.target.closest?.('.recent-row');
       if (row) openRecentRequest(row.dataset.id);
+    };
+    document.getElementById('recent-requests-list')?.addEventListener('click', openRecent);
+    document.getElementById('recent-requests-list')?.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openRecent(event);
+      }
     });
     for (const id of ['overview-provider-distribution', 'overview-model-distribution', 'provider-distribution']) {
       document.getElementById(id)?.addEventListener('click', event => {
@@ -7857,9 +7864,16 @@ const AnalyticsModule = {
       });
     }
     for (const id of ['analytics-model-tbody', 'quota-local-model-tbody']) {
-      document.getElementById(id)?.addEventListener('click', event => {
+      const drill = event => {
         const row = event.target.closest?.('.drill-row');
         if (row) viewDistributionHistory(row.dataset.provider || '', row.dataset.model || '');
+      };
+      document.getElementById(id)?.addEventListener('click', drill);
+      document.getElementById(id)?.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          drill(event);
+        }
       });
     }
     document.getElementById('platform-health-rows')?.addEventListener('click', event => {
@@ -8617,7 +8631,7 @@ const AnalyticsModule = {
       const prompt=Number(item.input_tokens||0)+Number(item.cache_read_tokens||0)+Number(item.cache_creation_tokens||0);
       const rate=prompt>0?Number(item.cache_read_tokens||0)/prompt*100:0;
       const tps=fmtGenerationThroughput(item.generation_tokens_per_second);
-      return `<tr data-provider="${escapeHtml(item.provider || '')}" data-model="${escapeHtml(item.model || '')}" class="drill-row" title="${escapeHtml(t('overview.drillHint'))}"><td><code title="${escapeHtml(item.model || '')}">${escapeHtml(item.model||t('detail.unknown'))}</code><br><small>${escapeHtml(providerLabel(item.provider))}</small></td><td>${Number(item.requests||0).toLocaleString('en-US')}</td><td>${prompt>0?rate.toFixed(1)+'%':'—'}</td><td>${totalUsageTokens(item).toLocaleString('en-US')}</td><td title="${escapeHtml(generationThroughputHint(item, item.tokens_per_second))}">${tps}</td><td title="${escapeHtml(costCoverageNote(item))}">${fmtAggregateCost(item)}</td></tr>`;
+      return `<tr data-provider="${escapeHtml(item.provider || '')}" data-model="${escapeHtml(item.model || '')}" class="drill-row" tabindex="0" title="${escapeHtml(t('overview.drillHint'))}"><td><code title="${escapeHtml(item.model || '')}">${escapeHtml(item.model||t('detail.unknown'))}</code><br><small>${escapeHtml(providerLabel(item.provider))}</small></td><td>${Number(item.requests||0).toLocaleString('en-US')}</td><td>${prompt>0?rate.toFixed(1)+'%':'—'}</td><td>${totalUsageTokens(item).toLocaleString('en-US')}</td><td title="${escapeHtml(generationThroughputHint(item, item.tokens_per_second))}">${tps}</td><td title="${escapeHtml(costCoverageNote(item))}">${fmtAggregateCost(item)}</td></tr>`;
     }).join('') || `<tr><td colspan="6" class="empty-state">${t('analytics.noData')}</td></tr>`;
   },
 

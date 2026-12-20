@@ -3311,6 +3311,14 @@ async function refreshHistory() {
   syncChannelFilter();
   const params = historyQueryParams();
   if (historyRequest && historyQuery === params.toString()) return;
+  // A refresh queued while this one is in flight is served by its own response:
+  // the debounce fires 250ms after a search keystroke and would otherwise abort
+  // a slow page read that had only just started, and a click away and back can
+  // leave the old timer running.
+  if (historyRefreshTimer) {
+    clearTimeout(historyRefreshTimer);
+    historyRefreshTimer = null;
+  }
   const seq = ++historyLoadSeq;
   historyRequest?.abort();
   const controller = historyRequest = new AbortController();

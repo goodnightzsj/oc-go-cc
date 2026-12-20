@@ -249,3 +249,36 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// A history refresh queued by the view-state restore (or by leaving and
+// returning to the tab within the 250ms debounce) used to fire after the first
+// page load and abort it, showing the loading row again before the same data
+// arrived a second time. Opening the tab must own the timer and cancel any
+// 250ms debounce that was already queued.
+func TestHistoryRefreshOwnsTheDebounceTimer(t *testing.T) {
+	runPlatformBehavior(t, navigationBehaviorDOMScript+`
+async function checks() {
+  await bootView();
+  const timers=new Map(); let timerID=0;
+  setTimeout=(callback,ms)=>{timers.set(++timerID,{callback,ms});return timerID};
+  clearTimeout=id=>timers.delete(id);
+  const pending=[];
+  fetch=(raw,options)=>{
+    const url=new URL(raw,'http://synthetic.invalid');
+    if(['/api/history','/api/history/summary','/api/history/channels'].includes(url.pathname)) {
+      return new Promise((resolve,reject)=>{pending.push({url,resolve,reject});options?.signal?.addEventListener('abort',()=>reject(new Error('aborted')))});
+    }
+    return Promise.resolve({ok:true,json:async()=>({channels:[]})});
+  };
+  scheduleHistoryRefresh({type:'change'});
+  assert.ok([...timers.values()].some(timer=>timer.ms===250),'the debounced filter change should queue a timer');
+  document.getElementById('nav-history').click();
+  await settleView();
+  assert.equal([...timers.values()].filter(timer=>timer.ms===250).length,0,'opening the tab must clear a queued debounce');
+  assert.ok(pending.some(p=>p.url.pathname==='/api/history'),'the tab load should be in flight');
+  assert.ok(pending.every(p=>!p.url.signal?.aborted),'the page load must not be aborted by a queued timer');
+  for(const p of pending) p.resolve({ok:true,json:async()=>p.url.pathname==='/api/history/channels' ? {channels:[]} : p.url.pathname==='/api/history' ? {items:[],total:0} : {total_requests:0}});
+  await settleView();
+}
+`+platformBehaviorRunScript)
+}

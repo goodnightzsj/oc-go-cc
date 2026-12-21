@@ -37,7 +37,7 @@
   border-radius: 6px;
   color: var(--ui-text);
   background: var(--ui-surface);
-  box-shadow: 0 12px 28px rgba(0,0,0,.46), 0 2px 6px rgba(0,0,0,.3);
+  box-shadow: var(--ui-elev-pop);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -97,7 +97,7 @@ dialog.modal-overlay::backdrop { background: transparent; }
   .modal-overlay { transition: none; }
   .modal-content { transition: none; }
 }
-.modal-content { background: var(--ui-surface); border: 1px solid var(--ui-line-strong); border-radius: 14px; width: 90%; max-width: 520px; max-height: 80vh; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 24px 64px rgba(0,0,0,0.34), 0 4px 14px rgba(0,0,0,0.18); transform: scale(0.96) translateY(6px); transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.modal-content { background: var(--ui-surface); border: 1px solid var(--ui-line-strong); border-radius: 14px; width: 90%; max-width: 520px; max-height: 80vh; overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--ui-elev-dialog); transform: scale(0.96) translateY(6px); transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.3, 1); }
 .modal-overlay.visible .modal-content { transform: scale(1) translateY(0); }
 .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--ui-line); background: var(--ui-surface-raised); }
 .modal-title { font-size: 14px; font-weight: 600; }
@@ -141,7 +141,7 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
 /* ── Command Palette ──────────────────────────────────────── */
 .command-palette-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: flex-start; justify-content: center; padding-top: 15vh; z-index: 200; opacity: 0; visibility: hidden; transition: opacity 0.15s, visibility 0.15s; overflow-y: auto; }
 .command-palette-overlay.visible { opacity: 1; visibility: visible; }
-.command-palette { background: var(--ui-surface); border-radius: 10px; width: 90%; max-width: 400px; box-shadow: 0 2px 8px rgba(0,0,0,0.3); overflow: hidden; }
+.command-palette { background: var(--ui-surface); border-radius: 10px; width: 90%; max-width: 400px; box-shadow: var(--ui-elev-2); overflow: hidden; }
 .command-palette-input { width: 100%; padding: 16px; border: none; background: transparent; color: var(--ui-text); font-size: 14px; outline: none; }
 .command-palette-input::placeholder { color: var(--ui-muted); }
 .command-palette-list { border-top: 1px solid var(--ui-line); max-height: 250px; overflow-y: auto; }
@@ -362,7 +362,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
   color: var(--ui-text);
   background: var(--ui-surface);
   border: 1px solid var(--ui-line);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+  box-shadow: var(--ui-elev-2);
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.2s, transform 0.2s, visibility 0.2s;
@@ -964,7 +964,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
   border: 1px solid var(--ui-line-strong);
   border-radius: 6px;
   background: var(--ui-surface);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, .42);
+  box-shadow: var(--ui-elev-pop);
   white-space: normal; /* options must stack vertically */
 }
 .theme-select-list[hidden] { display: none; }
@@ -1003,8 +1003,11 @@ input[type="checkbox"]:not(.toggle input) {
 }
 input[type="checkbox"]:not(.toggle input):checked {
   border-color: var(--ui-indigo);
-  background: var(--ui-indigo);
-  box-shadow: inset 0 0 0 4px var(--ui-indigo), inset 0 0 0 6px #fff;
+  background-color: var(--ui-indigo);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 12px 12px;
 }
 input[type="checkbox"]:not(.toggle input):focus-visible {
   outline: 2px solid rgba(129, 140, 248, .55);
@@ -1039,20 +1042,20 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
   padding: 7px 12px;
   border-bottom: 1px solid var(--ui-line);
   color: var(--ui-muted);
-  font-size: 10px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
 }
-.metric-segment { display: inline-flex; align-items: center; padding: 2px; border: 1px solid var(--ui-line); border-radius: 5px; background: var(--ui-input); }
-.metric-segment button { min-width: 58px; min-height: 26px; padding: 0 9px; border: 0; border-radius: 3px; color: var(--ui-muted); background: transparent; font: inherit; font-size: 10px; cursor: pointer; }
+.metric-segment { display: inline-flex; align-items: center; padding: 2px; border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-input); }
+.metric-segment button { min-width: 58px; min-height: 30px; padding: 0 11px; border: 0; border-radius: 5px; color: var(--ui-muted); background: transparent; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: background .15s ease, color .15s ease; }
 .metric-segment button:hover { color: var(--ui-text); }
-.metric-segment button.active { color: var(--ui-on-accent); background: var(--ui-indigo); font-weight: 700; }
+.metric-segment button.active { color: var(--ui-on-accent); background: var(--ui-indigo); font-weight: 650; }
 .metric-segment button:focus-visible { outline: 2px solid rgba(129,140,248,.55); outline-offset: 1px; }
 .history-breakdown-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .history-breakdown-grid section { min-width: 0; padding: 11px 12px 13px; border-right: 1px solid var(--ui-line); }
 .history-breakdown-grid section:last-child { border-right: 0; }
-.history-breakdown-grid h2 { margin: 0 0 8px; color: var(--ui-text); font-size: 11px; font-weight: 650; }
+.history-breakdown-grid h2 { margin: 0 0 8px; color: var(--ui-text); font-size: 12px; font-weight: 650; }
 .compact-breakdown { display: grid; gap: 3px; }
-.compact-breakdown-row { position: relative; display: grid; grid-template-columns: minmax(72px, 1fr) repeat(3, auto); align-items: center; gap: 10px; min-width: 0; min-height: 37px; padding: 5px 6px; overflow: hidden; border-bottom: 1px solid rgba(52,58,65,.7); cursor: pointer; }
+.compact-breakdown-row { position: relative; display: grid; grid-template-columns: minmax(72px, 1fr) repeat(3, auto); align-items: center; gap: 10px; min-width: 0; min-height: 37px; padding: 5px 6px; overflow: hidden; border-bottom: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent); cursor: pointer; }
 .compact-breakdown-row:hover { background: var(--ui-surface-raised); }
 .compact-breakdown-row:focus-visible { outline: 2px solid var(--ui-indigo); outline-offset: -2px; }
 .compact-breakdown-row:last-child { border-bottom: 0; }
@@ -1094,7 +1097,7 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
   border: 1px solid var(--ui-line-strong);
   border-radius: 6px;
   background: var(--ui-surface);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, .42);
+  box-shadow: var(--ui-elev-pop);
 }
 .date-range-popover[hidden] { display: none; }
 .date-range-fields { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px; }
@@ -1124,7 +1127,7 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
   border: 1px solid var(--ui-line-strong);
   border-radius: 14px;
   background: var(--ui-surface);
-  box-shadow: 0 28px 80px rgba(0, 0, 0, .5), 0 4px 14px rgba(0, 0, 0, .24);
+  box-shadow: var(--ui-elev-dialog);
 }
 .history-detail-content .modal-header { padding: 16px 20px; border-color: var(--ui-line); }
 .modal-subtitle { margin: 3px 0 0; color: var(--ui-muted); font-size: 11px; }
@@ -1208,10 +1211,12 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
   gap: 12px;
   margin-left: auto;
 }
-.usage-filter-bar > .page-meta { flex-basis: 100%; font-size: 11px; margin: 0; }
-.usage-filter-bar .history-date-range { flex: 1 1 240px; }
-.usage-granularity { display: grid; gap: 5px; }
-.usage-granularity > span { color: var(--ui-muted); font-size: 10px; font-weight: 650; }
+.usage-filter-bar > .page-meta { font-size: 12px; margin: 0; }
+.usage-filter-bar .history-date-range { flex: 0 1 auto; }
+.usage-filter-bar .date-range-trigger { width: auto; max-width: 360px; }
+/* Label and segment on one line: a stacked label made the toolbar ~100px tall. */
+.usage-granularity { display: flex; align-items: center; gap: 8px; }
+.usage-granularity > span { color: var(--ui-muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .section-meta { color: var(--ui-muted); font-size: 10px; font-weight: 500; text-transform: none; }
 
@@ -1627,8 +1632,17 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 .history-distribution .insight-toolbar { justify-content: flex-end; }
 .settings-page { max-width: 1120px; }
 .settings-config-heading, .fallback-toolbar, .fallback-chain-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 18px 0 12px; }
+.settings-config-heading { align-items: flex-end; }
+.settings-config-heading .section-heading { margin: 0; align-self: flex-start; padding-top: 2px; }
 .settings-config-heading .section-heading, .fallback-chain-heading .section-heading { margin: 0; }
 .settings-config-heading .theme-select { flex: 0 1 220px; }
+/* Two labelled selects on the right of the section title, instead of two
+   unlabelled dropdowns whose meaning lived only in their placeholder text. */
+.settings-config-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 16px; }
+.settings-config-control { display: grid; gap: 5px; }
+.settings-config-control > label { color: var(--ui-muted); font-size: 12px; font-weight: 500; }
+.settings-config-control .theme-select { min-width: 190px; }
+.settings-config-hint { display: block; margin: 0; font-size: 12px; color: var(--ui-muted); max-width: 30ch; line-height: 1.45; }
 .config-section[data-settings-provider] { margin: 0 0 12px; padding: 0 20px; border: 1px solid var(--ui-line); border-radius: 10px; background: var(--ui-surface); scroll-margin-top: 16px; }
 .config-section[data-settings-provider] > summary { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto 12px; gap: 12px; align-items: center; min-height: 72px; list-style: none; }
 .config-section[data-settings-provider] > summary::-webkit-details-marker { display: none; }
@@ -1970,7 +1984,7 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
   background: var(--ui-surface-raised, #1e2a3a);
   border: 1px solid var(--ui-line);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--ui-elev-pop);
   overflow: hidden;
 }
 
@@ -2238,6 +2252,9 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
   --ui-radius-lg: 14px;
   --ui-elev-1: 0 1px 2px rgba(2, 6, 16, .35), 0 0 0 1px color-mix(in srgb, var(--ui-line) 55%, transparent);
   --ui-elev-2: 0 18px 44px rgba(2, 6, 16, .42);
+  /* Popovers and tooltips: tighter than a dialog, still softer than a hairline. */
+  --ui-elev-pop: 0 10px 26px rgba(2, 6, 16, .4), 0 2px 6px rgba(2, 6, 16, .28);
+  --ui-elev-dialog: 0 24px 64px rgba(2, 6, 16, .42), 0 4px 14px rgba(2, 6, 16, .22);
   --ui-accent-tint: color-mix(in srgb, var(--ui-action) 14%, transparent);
   --ui-accent-line: color-mix(in srgb, var(--ui-indigo) 45%, transparent);
   --ui-wash: color-mix(in srgb, var(--ui-surface) 70%, var(--ui-bg) 30%);
@@ -2252,6 +2269,8 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 :root:not([data-theme="dark"]) {
   --ui-elev-1: 0 1px 2px rgba(16, 24, 40, .06), 0 0 0 1px color-mix(in srgb, var(--ui-line) 80%, transparent);
   --ui-elev-2: 0 16px 40px rgba(16, 24, 40, .14);
+  --ui-elev-pop: 0 8px 22px rgba(16, 24, 40, .14), 0 2px 5px rgba(16, 24, 40, .08);
+  --ui-elev-dialog: 0 22px 56px rgba(16, 24, 40, .18), 0 4px 12px rgba(16, 24, 40, .08);
 }
 
 /* ── Shell ─────────────────────────────────────────────────────── */
@@ -2324,6 +2343,11 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 .page-toolbar > label, .page-toolbar .analytics-controls > label { font-size: 11.5px; letter-spacing: .02em; }
 .page-toolbar .filter-select { height: 32px; min-width: 132px; }
 .page-toolbar .btn-small { height: 32px; }
+/* A toolbar that carries the analytics-controls class right-aligned every item,
+   leaving the Performance filters bunched at the far edge. Only the quota
+   toolbar is meant to sit right (its label takes the free space). */
+.page-toolbar.analytics-controls { justify-content: flex-start; }
+.page-toolbar.analytics-controls > #btn-refresh-perf { margin-left: auto; }
 
 .filter-select, .history-filter-input {
   height: 34px; border-radius: 8px; border-color: var(--ui-line);
@@ -2350,14 +2374,7 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 .metric-avg { font-size: 11.5px; }
 .metric-note { margin-top: 8px; font-size: 11.5px; line-height: 1.5; min-height: 0; }
 
-.overview-metrics .metric-cell:nth-child(1) { border-top: 2px solid color-mix(in srgb, var(--ui-indigo) 70%, transparent); }
-.overview-metrics .metric-cell:nth-child(2) { border-top: 2px solid color-mix(in srgb, var(--ui-cyan) 70%, transparent); }
-.overview-metrics .metric-cell:nth-child(3) { border-top: 2px solid color-mix(in srgb, var(--ui-green) 70%, transparent); }
-.overview-metrics .metric-cell:nth-child(4) { border-top: 2px solid color-mix(in srgb, var(--ui-amber) 70%, transparent); }
-.analytics-metrics .metric-cell:nth-child(1) { border-top: 2px solid color-mix(in srgb, var(--ui-indigo) 70%, transparent); }
-.analytics-metrics .metric-cell:nth-child(2) { border-top: 2px solid color-mix(in srgb, var(--ui-cyan) 70%, transparent); }
-.analytics-metrics .metric-cell:nth-child(3) { border-top: 2px solid color-mix(in srgb, var(--ui-amber) 70%, transparent); }
-.analytics-metrics .metric-cell:nth-child(4) { border-top: 2px solid color-mix(in srgb, var(--ui-green) 70%, transparent); }
+.overview-metrics .metric-cell, .analytics-metrics .metric-cell { border-top: 1px solid var(--ui-line); }
 
 .overview-health-strip {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; border: 0;
@@ -2385,8 +2402,8 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 .platform-health-row { padding: 10px 0; }
 .platform-health-note { font-size: 11.5px; }
 #daily-spend .section-heading { margin-bottom: 10px; }
-.daily-bar-value { font-size: 10.5px; }
-.daily-bar-label { color: var(--ui-muted); font-size: 10.5px; }
+.daily-bar-value { font-size: 11.5px; font-weight: 500; }
+.daily-bar-label { color: var(--ui-muted); font-size: 11.5px; }
 
 .analytics-chart-grid { gap: 14px; margin-bottom: 14px; }
 .analytics-comparison-grid { gap: 14px; }
@@ -2639,8 +2656,8 @@ details.settings-runtime[open] > summary::before { transform: rotate(90deg); }
 
 /* Section-heading accent bar so panels scan quickly */
 .analytics-section > .section-heading::before {
-  content: ""; width: 3px; height: 14px; border-radius: 2px;
-  background: var(--ui-indigo); flex: none;
+  content: ""; width: 2px; height: 12px; border-radius: 2px;
+  background: color-mix(in srgb, var(--ui-indigo) 75%, transparent); flex: none;
 }
 .analytics-section > .section-heading { justify-content: flex-start; gap: 8px; }
 .analytics-section > .section-heading .section-meta { margin-left: auto; }
@@ -2649,7 +2666,7 @@ details.settings-runtime[open] > summary::before { transform: rotate(90deg); }
 
 /* Page heading: small accent rule under the title */
 .page-heading h1::after {
-  content: ""; display: block; width: 28px; height: 3px; margin-top: 8px; border-radius: 2px;
+  content: ""; display: block; width: 22px; height: 2px; margin-top: 8px; border-radius: 2px;
   background: linear-gradient(90deg, var(--ui-indigo), transparent);
 }
 
@@ -2669,7 +2686,7 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 }
 
 /* Page heading accent rule: inline after the text, not detached below */
-.page-heading h1::after { display: inline-block; vertical-align: middle; margin: 0 0 0 12px; width: 28px; height: 3px; }
+.page-heading h1::after { display: inline-block; vertical-align: middle; margin: 0 0 0 10px; width: 22px; height: 2px; }
 
 /* Command palette: soften the backdrop so the focused list reads as the top layer */
 .command-palette-overlay { background: color-mix(in srgb, var(--ui-bg) 62%, transparent); backdrop-filter: blur(3px); }
@@ -2682,13 +2699,15 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
    Leaving the wrap visible hands horizontal overflow to the tab scroller, so
    the sticky header works over the tab's own vertical scroll. */
 .history-table-wrap, .performance-table-wrap { overflow: visible; }
-/* Below the phone breakpoint the tab scroller is the viewport, and the 10-column
-   History / 8-column Performance tables are wider than it. Left visible, the
-   whole tab scrolls sideways (header, toolbar and pager included) instead of the
-   table. The wrap becomes the horizontal scroller again only there, where the
-   sticky header matters less than keeping the page still. */
-@media (max-width: 640px) {
-  .history-table-wrap, .performance-table-wrap { overflow-x: auto; }
+/* The 10-column History table needs ~1080px and the 8-column Performance table
+   ~900px. Below that content width the wrap must become the horizontal scroller:
+   left visible, the whole tab scrolls sideways (header, toolbar and pager
+   included) instead of just the table. 1300px is the viewport at which the
+   content pane (viewport minus the 236px sidebar and the page gutter) still
+   holds the History table; the phone breakpoint alone left 768-1280px broken.
+   The header stops being sticky inside a scroller, so it is static there. */
+@media (max-width: 1300px) {
+  .history-table-wrap, .performance-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .history-table-wrap thead th, .performance-table-wrap thead th { position: static; }
 }
 
@@ -2701,17 +2720,17 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 .metric-delta + .metric-note { margin-top: 2px; }
 .overview-metrics .metric-cell .metric-delta:not(:empty) ~ .metric-note { margin-top: 2px; }
 
-/* Analytics layout: the model details table gets room to keep model names on
-   one line (wrap is still allowed by the base rule, this just widens the column) */
-@media (min-width: 1041px) {
-  .analytics-page .analytics-comparison-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-}
 
 /* ── Overview duo: daily cost + recent activity ────────────────── */
-.overview-duo { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.overview-duo { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .overview-duo > .analytics-section { margin-bottom: 14px; }
-.overview-duo #daily-spend .daily-bars { height: 150px; }
-.recent-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.overview-duo #daily-spend .daily-bars { height: 196px; }
+/* Bounded so the feed never stretches the daily-cost card beside it; the height
+   is a whole number of rows (46px row + 2px gap) so it never clips one in half. */
+/* Five rows (6 x 48 - 2 = 286) before the feed scrolls; the bound keeps it from
+   stretching the daily-cost card. 288 = 6 rows of 46px + 5 gaps of 2px, so a row
+   is never clipped in half. */
+.recent-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 286px; overflow-y: auto; scrollbar-width: thin; }
 .recent-row {
   display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto auto;
   align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: 11.5px;
@@ -2746,12 +2765,19 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 .history-model-cell { max-width: 340px; min-width: 168px; }
 .history-model-cell strong { letter-spacing: -.01em; }
 
-/* Analytics model details: a half-width grid column left the model name in
-   a 128px cell that wrapped to three lines. Let the table span the grid and
-   keep the platform distribution as a compact companion beside it on wide
-   screens via a nested two-column layout on its own row. */
+/* Analytics model details: the table sits in its own scroll box, so it can
+   take the wider column beside Platform distribution on a wide screen without
+   breaking the page; the distribution bars stop stretching the full 1132px. */
 .analytics-page .analytics-comparison-grid { grid-template-columns: minmax(0, 1fr); }
 .analytics-page .analytics-comparison-grid .analytics-section { padding: 18px 20px; }
+/* The 6-column model table needs ~700px; two columns only fit once the content
+   pane (viewport minus sidebar and gutter) can give it that much. */
+@media (min-width: 1360px) {
+  .analytics-page .analytics-comparison-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }
+  /* The distribution sits in the narrow column, where the one-line meta clips
+     its trailing share percentage - wrap it instead, as the phone rule does. */
+  .analytics-page .analytics-comparison-grid .analytics-distribution-row small { white-space: normal; overflow: visible; text-overflow: clip; }
+}
 .analytics-page .analytics-comparison-grid .analytics-table td code { white-space: nowrap; overflow-wrap: normal; }
 
 /* ── History column chooser ───────────────────────────────────── */

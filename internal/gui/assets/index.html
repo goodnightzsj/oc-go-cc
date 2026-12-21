@@ -81,25 +81,25 @@
     <p id="overview-error" hidden role="alert" style="color:var(--ui-red)"></p>
     <div class="metric-band metric-grid overview-metrics reference-metrics">
       <div class="metric-cell overview-metric">
-        <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="metric.total">Upstream attempts</div>
+        <div class="metric-label" data-i18n="metric.total">Upstream attempts</div>
         <div class="metric-value-row"><div class="metric-value" id="m-total">--</div><span class="metric-avg" id="m-total-avg"></span></div>
         <div class="metric-delta" id="m-total-delta"></div>
         <div class="metric-note" id="m-total-note"></div>
       </div>
       <div class="metric-cell overview-metric">
-        <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="analytics.totalTokens">Total Tokens</div>
+        <div class="metric-label" data-i18n="analytics.totalTokens">Total Tokens</div>
         <div class="metric-value-row"><div class="metric-value" id="m-tokens">--</div><span class="metric-avg" id="m-tokens-avg"></span></div>
         <div class="metric-delta" id="m-tokens-delta"></div>
         <div class="metric-note" id="m-tokens-note"></div>
       </div>
       <div class="metric-cell overview-metric">
-        <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="history.successRate">Attempt success rate</div>
+        <div class="metric-label" data-i18n="history.successRate">Attempt success rate</div>
         <div class="metric-value-row"><div class="metric-value" id="m-success">--</div><span class="metric-avg" id="m-success-avg"></span></div>
         <div class="metric-delta" id="m-success-delta"></div>
         <div class="metric-note" id="m-success-note"></div>
       </div>
       <div class="metric-cell overview-metric">
-        <div class="text-[11px] text-[#98989d] mb-1.5" data-i18n="analytics.cost">Cost</div>
+        <div class="metric-label" data-i18n="analytics.cost">Cost</div>
         <div class="metric-value-row"><div class="metric-value" id="m-cost">--</div><span class="metric-avg" id="m-cost-avg"></span></div>
         <div class="metric-delta" id="m-cost-delta"></div>
         <div class="metric-note" id="m-cost-note" data-i18n="analytics.currencyUSD">USD</div>
@@ -156,7 +156,7 @@
           <h1 data-i18n="history.title">Request History</h1>
           <span class="page-meta history-count" id="history-count" aria-live="polite"></span>
         </div>
-        <button class="btn btn-small command-button" id="history-export" data-i18n="export.csv">Export CSV</button>
+        <button type="button" class="btn btn-small command-button" id="history-export" data-i18n="export.csv">Export CSV</button>
       </div>
       <p class="page-meta scope-note" data-i18n="history.localScope">Statistics use records kept by this instance, including synced bills and local estimates. Direct-to-platform traffic may not be recorded here.</p>
       <p id="history-error" hidden role="alert" style="color:var(--ui-red)"></p>
@@ -205,7 +205,7 @@
           <option value="true" data-i18n-option="filter.success">Success only</option>
           <option value="false" data-i18n-option="filter.failed">Failed only</option>
         </select>
-        <button class="btn btn-small" id="history-reset" data-i18n="filter.reset">Reset</button>
+        <button type="button" class="btn btn-small" id="history-reset" data-i18n="filter.reset">Reset</button>
         <details class="history-columns-menu" id="history-columns-menu">
           <summary class="btn btn-small"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg><span data-i18n="history.columns">Columns</span></summary>
           <div class="history-columns-list" id="history-columns-list" role="group" aria-label="Visible columns"></div>
@@ -292,7 +292,7 @@
           <h3 class="modal-title" id="catalog-modal-title" data-i18n="catalog.title">Available models</h3>
           <div class="text-xs text-[#98989d] mt-1" id="catalog-modal-subtitle"></div>
         </div>
-        <button class="modal-close" id="catalog-modal-close" aria-label="Close modal">
+        <button type="button" class="modal-close" id="catalog-modal-close" aria-label="Close modal">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -305,7 +305,7 @@
             <option value="" data-i18n-option="filter.allProviders">All platforms</option>
           </select>
           <input id="catalog-search" type="search" class="filter-select flex-1" placeholder="Filter models..." data-i18n-placeholder="catalog.searchPlaceholder" aria-label="Filter models">
-          <button class="btn btn-primary btn-small" id="btn-catalog-resync" data-i18n="btn.refreshCatalog">Refresh catalog</button>
+          <button type="button" class="btn btn-primary btn-small" id="btn-catalog-resync" data-i18n="btn.refreshCatalog">Refresh catalog</button>
         </div>
         <div id="catalog-model-list" class="catalog-model-list"></div>
       </div>
@@ -317,7 +317,7 @@
     <div class="modal-content">
       <div class="modal-header">
         <h3 class="modal-title" id="test-modal-title" data-i18n="test.title">Quick Model Test</h3>
-        <button class="modal-close" id="test-modal-close" aria-label="Close modal">
+        <button type="button" class="modal-close" id="test-modal-close" aria-label="Close modal">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -332,7 +332,7 @@
           <select id="test-model" class="filter-select flex-1" aria-label="Select model" data-i18n-aria-label="test.selectModel">
             <option value="" data-i18n="test.selectModel">Select a model...</option>
           </select>
-          <button class="btn btn-primary" id="btn-test-send" data-i18n="test.send">Send</button>
+          <button type="button" class="btn btn-primary" id="btn-test-send" data-i18n="test.send">Send</button>
         </div>
         <div class="relative mb-3">
           <textarea id="test-prompt" placeholder="Enter your prompt..." rows="4" data-i18n-placeholder="test.promptPlaceholder" aria-label="Test prompt" class="w-full px-3 py-3 border border-[#48484a] rounded-md bg-[#1c1c1e] text-[#f5f5f7] text-xs font-inherit resize-y min-h-[80px] outline-none focus:border-[#6366f1] focus:shadow-[0_0_0_3px_rgba(99,102,241,0.25)] select-text"></textarea>
@@ -346,7 +346,7 @@
             <span data-i18n="test.latency">Latency:</span> <strong class="text-[#f5f5f7] tabular-nums" id="test-latency">--</strong>
             <span data-i18n="test.tokens">Tokens:</span> <strong class="text-[#f5f5f7] tabular-nums" id="test-tokens">--</strong>
           </div>
-          <button class="btn btn-small flex items-center gap-1" id="btn-test-copy" data-i18n="test.copy">
+          <button type="button" class="btn btn-small flex items-center gap-1" id="btn-test-copy" data-i18n="test.copy">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -363,7 +363,7 @@
     <div class="modal-content history-detail-content">
       <div class="modal-header">
         <div><h3 class="modal-title" id="modal-title" data-i18n="detail.title">Request details</h3><p class="modal-subtitle" data-i18n="detail.subtitle">Routing, billing, and token details</p></div>
-        <button class="modal-close" id="modal-close" aria-label="Close modal" data-i18n-aria-label="detail.close">
+        <button type="button" class="modal-close" id="modal-close" aria-label="Close modal" data-i18n-aria-label="detail.close">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -380,7 +380,7 @@
     <div class="modal-content shortcuts-content">
       <div class="modal-header">
         <div><h3 class="modal-title" id="shortcuts-title" data-i18n="shortcuts.title">Keyboard shortcuts</h3><p class="modal-subtitle" data-i18n="shortcuts.subtitle">Navigate and act without leaving the keyboard</p></div>
-        <button class="modal-close" id="shortcuts-close" aria-label="Close modal" data-i18n-aria-label="detail.close">
+        <button type="button" class="modal-close" id="shortcuts-close" aria-label="Close modal" data-i18n-aria-label="detail.close">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
@@ -569,7 +569,7 @@
             <option value="" data-i18n-option="filter.allProviders">All platforms</option>
             <option value="opencode-go">OpenCode Go</option><option value="commandcode">CommandCode</option><option value="cline-pass">ClinePass</option><option value="workbuddy">WorkBuddy</option>
           </select>
-          <button class="btn btn-small" id="btn-refresh-analytics" data-i18n="analytics.refresh">Refresh</button>
+          <button type="button" class="btn btn-small" id="btn-refresh-analytics" data-i18n="analytics.refresh">Refresh</button>
         </div>
       <div class="usage-filter-bar">
         <span class="page-meta" data-i18n="analytics.utc">Analytics dates and time buckets use UTC</span>
@@ -693,7 +693,7 @@
             <option value="opencode-go">OpenCode Go</option><option value="commandcode">CommandCode</option><option value="cline-pass">ClinePass</option><option value="workbuddy">WorkBuddy</option>
           </select>
           <button type="button" class="btn btn-small" id="quota-open-settings" data-i18n="quota.openSettings">Platform settings</button>
-          <button class="btn btn-small btn-icon" id="btn-refresh-quota"><svg width="14" height="14"><use href="#icon-refresh"/></svg><span class="sr-only" data-i18n="quota.refresh">Refresh</span></button>
+          <button type="button" class="btn btn-small btn-icon" id="btn-refresh-quota"><svg width="14" height="14"><use href="#icon-refresh"/></svg><span class="sr-only" data-i18n="quota.refresh">Refresh</span></button>
         </div>
       <div class="quota-metadata"><span class="page-meta" id="quota-meta"></span><span class="page-meta" id="quota-source"></span><details class="quota-source-details"><summary data-i18n="quota.sourceDetails">Source details</summary><span class="page-meta quota-endpoint" id="quota-endpoint"></span></details></div>
       <p id="quota-error" hidden role="alert" style="color:var(--ui-red)"></p>
@@ -836,8 +836,8 @@
             <div class="text-xs text-[#98989d]" id="catalog-age" data-i18n="setting.catalogNotSynced">Catalog not synced</div>
           </div>
           <div class="flex gap-2">
-            <button class="btn btn-small" id="btn-view-catalog" data-i18n="btn.viewCatalog">View models</button>
-            <button class="btn btn-small" id="btn-refresh-catalog" data-i18n="btn.refreshCatalog">Refresh catalog</button>
+            <button type="button" class="btn btn-small" id="btn-view-catalog" data-i18n="btn.viewCatalog">View models</button>
+            <button type="button" class="btn btn-small" id="btn-refresh-catalog" data-i18n="btn.refreshCatalog">Refresh catalog</button>
           </div>
         </div>
 
@@ -846,7 +846,7 @@
             <div class="text-sm font-medium mb-0.5" data-i18n="setting.testModel">Test Model</div>
             <div class="text-xs text-[#98989d]" data-i18n="setting.testModelDesc">Send a quick test request to verify model connectivity</div>
           </div>
-          <button class="btn btn-small" id="btn-test-model" data-i18n="btn.testModel">Test Model</button>
+          <button type="button" class="btn btn-small" id="btn-test-model" data-i18n="btn.testModel">Test Model</button>
         </div>
 
         <div class="flex items-center justify-between px-4 py-3.5 border-b border-[#48484a]">
@@ -855,7 +855,7 @@
             <div class="text-xs text-[#98989d]" data-i18n="setting.backupDesc">Export current config as JSON file</div>
           </div>
           <div class="flex items-center gap-2">
-            <button class="btn btn-small" id="btn-export-config" data-i18n="btn.export">Export</button>
+            <button type="button" class="btn btn-small" id="btn-export-config" data-i18n="btn.export">Export</button>
             <label class="checkbox-inline flex items-center gap-1 text-xs text-[#98989d] cursor-pointer">
               <input type="checkbox" id="export-anonymize" class="cursor-pointer" checked disabled>
               <span data-i18n="label.anonymize">Anonymize</span>
@@ -869,20 +869,26 @@
             <div class="text-xs text-[#98989d]" data-i18n="setting.restoreDesc">Import config from JSON file</div>
           </div>
           <input type="file" id="import-file" accept=".json" style="display: none;">
-          <button class="btn btn-small" id="btn-import-config" data-i18n="btn.import">Import</button>
+          <button type="button" class="btn btn-small" id="btn-import-config" data-i18n="btn.import">Import</button>
         </div>
       </div>
     </details>
 
     <div class="settings-config-heading"><h2 class="section-heading" data-i18n="section.proxyConfig">Proxy Configuration</h2>
-      <label class="sr-only" for="settings-provider-jump" data-i18n="setting.platformJump">Jump to platform</label>
-      <select id="settings-provider-jump" class="filter-select"><option value="" data-i18n-option="setting.platformJump">Jump to platform</option><option value="opencode-go">OpenCode Go</option><option value="commandcode">CommandCode</option><option value="cline-pass">ClinePass</option><option value="workbuddy">WorkBuddy</option></select>
-      <label class="sr-only" for="cfg-active-site" data-i18n="setting.activeSite">Active platform</label>
-      <select id="cfg-active-site" class="filter-select" aria-describedby="cfg-active-site-hint">
-        <option value="" data-i18n-option="setting.activeSiteUnrestricted">Not restricted</option>
-        <option value="opencode-go">OpenCode Go</option><option value="commandcode">CommandCode</option><option value="cline-pass">ClinePass</option><option value="workbuddy">WorkBuddy</option>
-      </select>
-      <span id="cfg-active-site-hint" class="page-meta" data-i18n="setting.activeSiteHint">Routes every request through the selected platform.</span>
+      <div class="settings-config-controls">
+        <div class="settings-config-control">
+          <label for="settings-provider-jump" data-i18n="setting.platformJump">Jump to platform</label>
+          <select id="settings-provider-jump" class="filter-select"><option value="" data-i18n-option="setting.platformJump">Jump to platform</option><option value="opencode-go">OpenCode Go</option><option value="commandcode">CommandCode</option><option value="cline-pass">ClinePass</option><option value="workbuddy">WorkBuddy</option></select>
+        </div>
+        <div class="settings-config-control">
+          <label for="cfg-active-site" data-i18n="setting.activeSite">Active platform</label>
+          <select id="cfg-active-site" class="filter-select" aria-describedby="cfg-active-site-hint">
+            <option value="" data-i18n-option="setting.activeSiteUnrestricted">Not restricted</option>
+            <option value="opencode-go">OpenCode Go</option><option value="commandcode">CommandCode</option><option value="cline-pass">ClinePass</option><option value="workbuddy">WorkBuddy</option>
+          </select>
+          <span id="cfg-active-site-hint" class="settings-config-hint" data-i18n="setting.activeSiteHint">Routes every request through the selected platform.</span>
+        </div>
+      </div>
     </div>
     <div class="settings-config">
       <p class="page-meta" id="provider-timeout-hint" data-i18n="label.timeoutHint">0 uses the provider default. Idle timeout limits gaps between streamed data; attempt timeout limits the entire streaming request.</p>

@@ -134,6 +134,7 @@ const TRANSLATIONS = {
     'quota.exhausted': 'Exhausted',
     'quota.keyLabel': 'Key',
     'quota.keyCount': '{n} keys',
+    'quota.keyCountOne': '1 key',
     'quota.noKey': 'No OpenCode Go API key configured',
     'quota.noKeyHint': 'Add a key under Settings → OpenCode Go to see the plan quota here.',
     'quota.loadFail': 'Could not load quota',
@@ -811,7 +812,7 @@ const TRANSLATIONS = {
     'status.stopped': '已停止',
     'status.connected': '已连接',
     'tab.overview': '概览',
-    'tab.history': '历史请求',
+    'tab.history': '请求记录',
     'tab.fallback': '降级策略',
     'tab.settings': '设置',
     'tab.fingerprint': '模型指纹',
@@ -886,6 +887,7 @@ const TRANSLATIONS = {
     'quota.exhausted': '已用满',
     'quota.keyLabel': '密钥',
     'quota.keyCount': '{n} 个密钥',
+    'quota.keyCountOne': '1 个密钥',
     'quota.noKey': '未配置 OpenCode Go 密钥',
     'quota.noKeyHint': '在「设置 → OpenCode Go」填入密钥后，即可在此查看套餐额度。',
     'quota.loadFail': '额度加载失败',
@@ -3508,7 +3510,9 @@ function renderHistoryPager() {
   const prev = document.getElementById('btn-history-prev');
   const next = document.getElementById('btn-history-next');
   if (pageInfo) pageInfo.textContent = currentLang === 'zh' ? `第 ${historyPage} / ${max} 页` : `Page ${historyPage} / ${max}`;
-  if (pageTotal) pageTotal.textContent = currentLang === 'zh' ? `共 ${historyTotal} 条` : `${historyTotal} records`;
+  // The total is stated once, in the page heading's #history-count. Repeating
+  // it here read as two different numbers ("1,670 entries" / "1,670 records").
+  if (pageTotal) pageTotal.textContent = '';
   if (prev) prev.disabled = historyPage <= 1;
   if (next) next.disabled = historyPage >= max;
   // The loaded page can differ from the one asked for (a shrinking result set
@@ -4912,8 +4916,8 @@ function confirmKeyRemoval(row, done) {
   `;
   modal.querySelector('.modal-content').insertAdjacentHTML('beforeend', `
     <div class="modal-footer confirm-actions">
-      <button class="btn btn-small" id="btn-key-remove-cancel">${escapeHtml(t('btn.cancel'))}</button>
-      <button class="btn btn-small btn-danger" id="btn-key-remove-confirm">${escapeHtml(t('keys.remove'))}</button>
+      <button type="button" class="btn btn-small" id="btn-key-remove-cancel">${escapeHtml(t('btn.cancel'))}</button>
+      <button type="button" class="btn btn-small btn-danger" id="btn-key-remove-confirm">${escapeHtml(t('keys.remove'))}</button>
     </div>
   `);
   openHistoryModal('keys.removeTitle', '', 'confirm');
@@ -6347,8 +6351,8 @@ async function handleConfigImport(file) {
 
     const footerHtml = `
       <div class="modal-footer" style="padding: 12px 16px; display: flex; gap: 8px; justify-content: flex-end;">
-        <button class="btn btn-small" id="btn-import-cancel">${t('btn.cancel')}</button>
-        <button class="btn btn-small btn-primary" id="btn-import-apply">${t('btn.apply')}</button>
+        <button type="button" class="btn btn-small" id="btn-import-cancel">${t('btn.cancel')}</button>
+        <button type="button" class="btn btn-small btn-primary" id="btn-import-apply">${t('btn.apply')}</button>
       </div>
     `;
 
@@ -8533,7 +8537,7 @@ const AnalyticsModule = {
     const chart = this.chartGrid(points, width, height, inset, max, value => fmtTok(Math.round(value)));
     const lines = visible.map(item => `<polyline class="usage-chart-line ${item.className}" points="${points.map((point,index) => `${chart.x(index)},${chart.y(point[item.key])}`).join(' ')}"></polyline>`).join('');
     const dots = visible.map(item => points.map((point,index) => item.key === 'requests' || Number(point[item.key] || 0) > 0 ? `<circle class="usage-chart-point ${item.className}" cx="${chart.x(index)}" cy="${chart.y(point[item.key])}" r="${item.key === 'requests' ? 3 : 2.6}"></circle>` : '').join('')).join('');
-    root.innerHTML = `<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img">${chart.markup}${lines}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.requests'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
+    root.innerHTML = `<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('analytics.requestTrend'))}">${chart.markup}${lines}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.requests'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
     this.bindChartLegend(root, containerId, series, () => this.renderRequestTrend(points, containerId));
     bindPlotTooltip(root.querySelector('.usage-chart-stage'), root.querySelector('.chart-tip'), {
       pointCount: points.length,
@@ -8588,7 +8592,7 @@ const AnalyticsModule = {
     const rateLine = showRate ? `<polyline class="usage-chart-line is-cache-rate" points="${points.map((point,index)=>`${chart.x(index)},${rateY(rate(point))}`).join(' ')}"></polyline>` : '';
     const dots = visibleTokens.map(item => points.map((point,index)=>Number(point[item.key]||0)>0?`<circle class="usage-chart-point ${item.className}" cx="${chart.x(index)}" cy="${chart.y(point[item.key])}" r="2.6"></circle>`:'').join('')).join('');
     const rightAxis = showRate ? [0,25,50,75,100].map(value=>`<text class="usage-axis-label is-rate" x="${width-inset.right+8}" y="${rateY(value)+3}">${value}%</text>`).join('') : '';
-    root.innerHTML=`<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img">${chart.markup}${rightAxis}${lines}${rateLine}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.totalTokens'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
+    root.innerHTML=`<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('analytics.tokenTrend'))}">${chart.markup}${rightAxis}${lines}${rateLine}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.totalTokens'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
     this.bindChartLegend(root, containerId, series, () => this.renderTokenLines(points, containerId));
     bindPlotTooltip(root.querySelector('.usage-chart-stage'),root.querySelector('.chart-tip'),{
       pointCount: points.length,
@@ -9454,7 +9458,8 @@ const QuotaModule = {
       }
     }
     this.setText('quota-plan', plan || 'OpenCode Go');
-    this.setText('quota-plan-note', t('quota.keyCount').replace('{n}', accounts.length));
+    const keyCount = Number(accounts.length || 0);
+    this.setText('quota-plan-note', (keyCount === 1 ? t('quota.keyCountOne') : t('quota.keyCount')).replace('{n}', keyCount));
   },
 
   // Model costs come from this instance's Go ledger; account gauges above

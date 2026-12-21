@@ -315,6 +315,8 @@ const TRANSLATIONS = {
     'analytics.granularity': 'Granularity',
     'analytics.hour': 'Hour',
     'analytics.day': 'Day',
+    'analytics.hours': 'Hours',
+    'analytics.days': 'Days',
     'analytics.freshInput': 'Fresh input',
     'analytics.generatedOutput': 'Generated output',
     'analytics.reusedInput': 'Reused input',
@@ -707,6 +709,10 @@ const TRANSLATIONS = {
     'perf.th.p99': 'P99',
     'perf.th.health': 'Health',
     'perf.healthLabel': 'Success-rate health',
+    'perf.gradeGood': 'Good',
+    'perf.gradeFair': 'Fair',
+    'perf.gradePoor': 'Poor',
+    'perf.gradeNone': 'No data',
     'perf.empty': 'No performance data',
     'setting.backup': 'Backup Configuration',
     'setting.backupDesc': 'Export current config as JSON file',
@@ -1068,6 +1074,8 @@ const TRANSLATIONS = {
     'analytics.granularity': '粒度',
     'analytics.hour': '小时',
     'analytics.day': '天',
+    'analytics.hours': '小时',
+    'analytics.days': '天',
     'analytics.freshInput': '未命中缓存的输入',
     'analytics.generatedOutput': '模型生成输出',
     'analytics.reusedInput': '已复用输入',
@@ -1487,6 +1495,10 @@ const TRANSLATIONS = {
     'perf.th.p99': 'P99',
     'perf.th.health': '健康度',
     'perf.healthLabel': '成功率健康度',
+    'perf.gradeGood': '良好',
+    'perf.gradeFair': '一般',
+    'perf.gradePoor': '较差',
+    'perf.gradeNone': '无数据',
     'perf.empty': '暂无性能数据',
     'setting.backup': '备份配置',
     'setting.backupDesc': '导出当前配置为 JSON 文件',
@@ -2019,16 +2031,16 @@ let lastCircuitBreakers = null;
 // Each mapping below reproduces what its own surface already drew, so this
 // change removes the duplicated literals without repainting anything.
 function successLevel(pct) {
-  if (pct == null || !Number.isFinite(Number(pct))) return { text: '', dot: 'unknown', level: 'unknown' };
+  if (pct == null || !Number.isFinite(Number(pct))) return { text: '', dot: 'unknown', level: 'unknown', grade: 'perf.gradeNone' };
   const p = Number(pct);
-  if (p >= 99) return { text: 'success-rate', dot: 'good', level: 'ok' };
+  if (p >= 99) return { text: 'success-rate', dot: 'good', level: 'ok', grade: 'perf.gradeGood' };
   // 95–99% is a blip, not a failure: painting it red made a 97% row read like
   // an outage, and 90–95% had its dot "ok" while the cell was already red.
   // Amber covers the whole warning band now; red starts where the dot does.
-  if (p >= 95) return { text: 'warn-rate', dot: 'ok', level: 'warn' };
-  if (p >= 90) return { text: 'warn-rate', dot: 'warn', level: 'warn' };
-  if (p >= 70) return { text: 'error-rate', dot: 'warn', level: 'crit' };
-  return { text: 'error-rate', dot: 'bad', level: 'crit' };
+  if (p >= 95) return { text: 'warn-rate', dot: 'ok', level: 'warn', grade: 'perf.gradeFair' };
+  if (p >= 90) return { text: 'warn-rate', dot: 'warn', level: 'warn', grade: 'perf.gradeFair' };
+  if (p >= 70) return { text: 'error-rate', dot: 'warn', level: 'crit', grade: 'perf.gradePoor' };
+  return { text: 'error-rate', dot: 'bad', level: 'crit', grade: 'perf.gradePoor' };
 }
 
 const PerfModule = {
@@ -2147,6 +2159,7 @@ const PerfModule = {
       // duration (fmtDuration: "45 ms" / "37.2 s"), which keeps the table and
       // the P50/P90/P99 figure strip above it in the same vocabulary.
       const latency = value => row.count > 0 ? escapeHtml(fmtDuration(value)) : '—';
+      const level = successLevel(successRate);
       return `
         <tr data-provider="${escapeHtml(row.provider || '')}">
           <td class="perf-model">${escapeHtml(row.model)}<br><small>${escapeHtml(providerLabel(row.provider))}</small></td>
@@ -2156,7 +2169,7 @@ const PerfModule = {
           <td class="${this.getLatencyClass(row.p50_ms)}">${latency(row.p50_ms)}</td>
           <td class="${this.getLatencyClass(row.p90_ms)}">${latency(row.p90_ms)}</td>
           <td class="${this.getLatencyClass(row.p99_ms)}">${latency(row.p99_ms)}</td>
-          <td><span class="success-dot success-${successLevel(successRate).dot}" role="img" aria-label="${escapeHtml(t('perf.healthLabel'))}"></span></td>
+          <td><span class="perf-health" title="${escapeHtml(t('perf.healthLabel'))}"><span class="success-dot success-${level.dot}" aria-hidden="true"></span>${escapeHtml(t(level.grade))}</span></td>
         </tr>
       `;
     }).join('');
@@ -8484,10 +8497,45 @@ const AnalyticsModule = {
       markup += `<line class="usage-grid-line" x1="${inset.left}" x2="${width-inset.right}" y1="${yy}" y2="${yy}"></line>`;
       markup += `<text class="usage-axis-label" x="${inset.left-8}" y="${yy+3}" text-anchor="end">${escapeHtml(formatValue(value))}</text>`;
     }
-    const stride = Math.max(1, Math.ceil(points.length / 5));
-    points.forEach((point, index) => {
-      if (index % stride !== 0 && index !== points.length - 1) return;
-      markup += `<text class="usage-axis-label" x="${x(index)}" y="${height-7}" text-anchor="middle">${escapeHtml(this.trendLabel(point.date))}</text>`;
+    // The x labels are 10px tabular text whose length varies with granularity:
+    // a daily point reads "12-15" (~30px) while an hourly one reads
+    // "12/15, 12 PM UTC" (~100px). A fixed count of five labels fits the first
+    // form and overlaps the second - seven days at hourly granularity (168
+    // points) drew six ~100px labels into a ~450px plot. So the stride comes
+    // from the label the points actually carry, not from their count.
+    const labelOf = index => this.trendLabel(points[index].date);
+    const charW = 6.2; // 10px tabular font, ~0.62em per glyph
+    const gap = 10;
+    const stepPx = points.length <= 1 ? plotW : plotW / (points.length - 1);
+    const widest = points.reduce((w, _, i) => Math.max(w, labelOf(i).length), 0) * charW + gap;
+    const stride = Math.max(1, Math.ceil(widest / stepPx));
+    // Place labels by their drawn box, not by tick index: the last tick
+    // anchors to the plot's right edge (a centred label there ran past the
+    // edge and was clipped), so its box starts a full label-width to the left
+    // of its tick. Every candidate is kept only if it clears the previous kept
+    // box by `gap`; the latest tick - the "today" end of the range - always
+    // keeps its label, displacing whatever would collide with it.
+    const lastIndex = points.length - 1;
+    const boxOf = (index, isLast) => {
+      const w = labelOf(index).length * charW;
+      if (isLast && points.length > 1) {
+        const right = width - inset.right;
+        return {left: right - w, right, anchor: 'end', tx: right};
+      }
+      return {left: x(index) - w / 2, right: x(index) + w / 2, anchor: 'middle', tx: x(index)};
+    };
+    const chosen = [];
+    for (let i = 0; i < lastIndex; i += stride) {
+      const box = boxOf(i, false);
+      const prev = chosen[chosen.length - 1];
+      if (prev && box.left < prev.box.right + gap) continue;
+      chosen.push({index: i, box});
+    }
+    const lastBox = boxOf(lastIndex, true);
+    while (chosen.length && lastBox.left < chosen[chosen.length - 1].box.right + gap) chosen.pop();
+    chosen.push({index: lastIndex, box: lastBox});
+    chosen.forEach(({index, box}) => {
+      markup += `<text class="usage-axis-label" x="${box.tx}" y="${height-7}" text-anchor="${box.anchor}">${escapeHtml(labelOf(index))}</text>`;
     });
     return {markup, x, y, plotW, plotH};
   },
@@ -8625,7 +8673,13 @@ const AnalyticsModule = {
     if (!body) return;
     body.innerHTML=points.map(point=>`<tr><td>${escapeHtml(this.trendLabel(point.date))}</td><td>${Number(point.requests||0).toLocaleString('en-US')}</td><td>${Number(point.known_requests||0)>0?Number(point.error_requests||0).toLocaleString('en-US'):'—'}</td><td>${Number(point.input_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.output_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.cache_read_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.cache_creation_tokens||0).toLocaleString('en-US')}</td><td><strong>${totalUsageTokens(point).toLocaleString('en-US')}</strong></td><td title="${escapeHtml(costCoverageNote(point))}">${fmtAggregateCost(point)}</td></tr>`).join('');
     const count=document.getElementById('analytics-period-count');
-    if (count) count.textContent=`${points.length} ${this.granularity==='hour'?t('analytics.hour'):t('analytics.day')}`;
+    if (count) {
+      const one = points.length === 1;
+      const unitKey = this.granularity === 'hour'
+        ? (one ? 'analytics.hour' : 'analytics.hours')
+        : (one ? 'analytics.day' : 'analytics.days');
+      count.textContent = `${points.length} ${t(unitKey)}`;
+    }
   },
 
   renderModelTable(models, containerId = 'analytics-model-tbody') {

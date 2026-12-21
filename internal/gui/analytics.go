@@ -154,9 +154,11 @@ func (h *AnalyticsHandler) Summary(w http.ResponseWriter, r *http.Request) {
 		resp["retained"] = retained
 		// previous is the same-length window that ends where this one starts,
 		// so the dashboard can show "vs. last period" deltas next to the KPIs.
-		// Snapped the same way Window() snaps, so the pair stays comparable.
-		previousStart := now.AddDate(0, 0, -2*days)
-		previousEnd := now.AddDate(0, 0, -days)
+		// It is anchored to the same UTC midnight the current window starts at
+		// (Window(days) is calendar-aligned), so a 7-day comparison is the
+		// seven whole days before this one rather than a rolling 7x24h slice.
+		previousEnd := h.store.Window(days).Start()
+		previousStart := previousEnd.AddDate(0, 0, -days)
 		previousWindow, err := h.store.WindowBetween(previousStart, previousEnd)
 		if err != nil {
 			writeInternalError(w, "invalid analytics window", err)

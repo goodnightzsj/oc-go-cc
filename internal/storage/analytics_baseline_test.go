@@ -42,7 +42,12 @@ func TestAnalyticsWindow_DaysAndExplicitRangeAgree(t *testing.T) {
 	a := &Analytics{db: db, baseline: baseline}
 
 	now := time.Now()
-	explicit, err := a.WindowBetween(now.AddDate(0, 0, -7), now.Add(time.Second))
+	// Window(days) is calendar-aligned: the last 7 UTC calendar days, today
+	// included. The explicit range that must produce identical output starts
+	// at the same UTC midnight (today - 6 days).
+	utc := now.UTC()
+	calendarStart := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -6)
+	explicit, err := a.WindowBetween(calendarStart, now.Add(time.Second))
 	if err != nil {
 		t.Fatalf("WindowBetween: %v", err)
 	}

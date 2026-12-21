@@ -61,27 +61,40 @@ func (w Window) cacheKey() string {
 	}, "\x1f")
 }
 
-// Window returns the window covering the last N days. Non-positive days means 30.
+// Window returns the window covering the last N UTC calendar days, today
+// included: days=7 spans from 00:00 UTC six days ago through now. Non-positive
+// days means 30.
 //
-// The window is snapped to whole minutes, which is what lets the snapshot cache
-// engage: the overview polls a rolling range every three seconds, and an
-// unsnapped `now` produced a new window - and therefore a new cache key - on
-// every poll, so the most frequently requested aggregate in the dashboard was
-// also the only one that never reused an answer.
+// The start is a UTC midnight rather than `now - N*24h` so the daily buckets a
+// caller charts are exactly N dates. With a rolling start the 7-day trend
+// produced eight date buckets - the two end dates only partially inside the
+// window - and disagreed with the dashboard's own "Last 7 days" preset, which
+// is calendar-aligned. It matches the "Today (UTC)" framing the overview uses.
+//
+// The end is snapped to whole minutes and the start is already a whole minute,
+// which is what lets the snapshot cache engage: the overview polls every three
+// seconds, and an unsnapped `now` produced a new window - and therefore a new
+// cache key - on every poll, so the most frequently requested aggregate in the
+// dashboard was also the only one that never reused an answer.
 //
 // Snapping is a property of the window rather than of the cache, so a cached
-// answer and a fresh one describe exactly the same rows. On a 7-day range the
-// shift moves the boundary by under a minute at each edge.
+// answer and a fresh one describe exactly the same rows.
 func (a *Analytics) Window(days int) Window {
 	if days <= 0 {
 		days = 30
 	}
 	now := time.Now().UTC().Truncate(time.Minute)
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(days - 1))
 	// SQLite stores request timestamps at millisecond precision. Leave a small
 	// inclusive tolerance so a request inserted immediately before aggregation
 	// cannot round to the half-open window's upper boundary.
-	return a.window(now.AddDate(0, 0, -days), now.Add(time.Minute))
+	return a.window(start, now.Add(time.Minute))
 }
+
+// Start returns the window's requested start instant (before any trust-baseline
+// clamp). Callers use it to derive the adjacent window for a period-over-period
+// comparison without repeating the calendar arithmetic Window does.
+func (w Window) Start() time.Time { return w.requested }
 
 // WindowBetween returns the window for an explicit half-open range.
 func (a *Analytics) WindowBetween(start, end time.Time) (Window, error) {

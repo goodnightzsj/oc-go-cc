@@ -242,14 +242,19 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
 .timing-slow { color: var(--ui-red); }
 
 /* Success-rate health dot. The thresholds are the ones new-api uses for the
-   same judgement (100/90/70), kept in the code as well so the four levels are
-   never distinguished by colour alone - each carries an aria-label. */
+   same judgement (100/90/70), kept in the code as well. The dot alone is
+   colour-only, so the Performance table always renders it beside its grade
+   word (.perf-health), which is what a reader - or a screen reader - goes by. */
 .success-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }
 .success-dot.success-good { background: var(--ui-green); }
 .success-dot.success-ok { background: var(--ui-green); opacity: .55; }
 .success-dot.success-warn { background: var(--ui-amber); }
 .success-dot.success-bad { background: var(--ui-red); }
 .success-dot.success-unknown { background: var(--ui-muted); opacity: .4; }
+/* The Performance table's Health column pairs the dot with its grade word
+   (Good / Fair / Poor / No data), so the column says what it means instead of
+   a bare coloured circle that only a tooltip explains. */
+.perf-health { display: inline-flex; align-items: center; gap: 6px; }
 
 /* The theme button has three states and two drawings, so the pinned ones get a
    marker: a small dot under the icon. Following the system shows none, which
@@ -689,6 +694,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 }
 .history-timestamp { display: block; line-height: 1.5; }
 .history-timestamp small, .history-table td > small { display: block; color: var(--ui-muted); font-size: 11px; }
+/* The token breakdown ("87,508 Prompt Tokens / 3,708 Output Tokens") is the
+   widest cell in the 10-column History table (~250px on one line); at 1440
+   that pushed the table past its wrap (1173px vs 1132px) and, with the wrap
+   visible, spilled past the tab edge. Wrapping it keeps the cell narrow
+   enough for the table to fit; the timestamp small sits inside <time> and
+   is not matched. */
+.history-table td > small { white-space: normal; }
 .history-table:has(.empty-state), .perf-table:has(.empty-state) { min-width: 0; }
 .history-table td.empty-state, .perf-table td.empty-state { padding: 44px 24px; white-space: normal; }
 .history-table tr:hover td { background: var(--ui-surface-raised); }
@@ -2603,8 +2615,14 @@ details.settings-runtime[open] > summary::before { transform: rotate(90deg); }
 .quota-source-details[open] > summary::before { content: "▾ "; }
 
 /* ── Quota notice & toolbar alignment ─────────────────────────── */
-.quota-notice { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--ui-red) 35%, var(--ui-line)); border-radius: var(--ui-radius); background: color-mix(in srgb, var(--ui-red) 6%, var(--ui-surface)); }
-.quota-notice strong { color: var(--ui-red); font-size: 13px; }
+/* A notice is neutral by default (loading, no key, data unavailable); only an
+   actual failure (.is-error) earns the red border and tint. The earlier rule
+   painted every notice red, so "Loading selected data…" arrived looking like
+   an error. */
+.quota-notice { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-surface); }
+.quota-notice strong { color: var(--ui-text); font-size: 13px; }
+.quota-notice.is-error { border-color: color-mix(in srgb, var(--ui-red) 45%, var(--ui-line)); background: color-mix(in srgb, var(--ui-red) 6%, var(--ui-surface)); }
+.quota-notice.is-error strong { color: var(--ui-red); }
 .quota-page .page-toolbar { margin-bottom: 10px; }
 .quota-metadata { margin-bottom: 16px; }
 .quota-page #quota-links { margin-bottom: 14px; }

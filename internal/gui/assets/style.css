@@ -1689,10 +1689,12 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 .fallback-toolbar-fields { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .fallback-toolbar-fields > div { display: grid; gap: 4px; }
 .fallback-toolbar-fields > div[hidden] { display: none; }
+/* Same vocabulary as the Settings platform selectors: 12px sentence case,
+   centred weight 500. The old 10px uppercase was the last place the console
+   still shouted its field labels. */
 .fallback-toolbar-fields label {
-  font-size: 10px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ui-muted);
 }
 .fallback-toolbar-fields .theme-select { min-width: 0; width: auto; }

@@ -1628,10 +1628,32 @@ function toggleLanguage() {
   if (lastOverviewView) renderOverviewUsage(lastOverviewView.data, lastOverviewView.trend, lastOverviewView.latency);
 }
 
+// The shortcut hints are written for macOS (⌘K, ⌘F, ⌘1…⌘8) because that is
+// the platform the palette's labels were authored on, but the handler accepts
+// Ctrl as well. On Windows/Linux the glyph is meaningless, so the same hints
+// read Ctrl+K / Ctrl+F / Ctrl+1 instead.
+function localizeShortcutHints() {
+  const nav = typeof navigator === 'undefined' ? {} : navigator;
+  const platform = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || '';
+  if (/mac|iphone|ipad|ipod/i.test(platform)) return;
+  const swap = value => String(value).replace(/⌘/g, 'Ctrl+');
+  document.querySelectorAll('kbd, .history-shortcut, #btn-command-palette').forEach(el => {
+    el.textContent = swap(el.textContent);
+  });
+  ['btn-header-search', 'btn-command-palette'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el.title) el.title = swap(el.title);
+  });
+  document.querySelectorAll('[aria-keyshortcuts]').forEach(el => {
+    el.setAttribute('aria-keyshortcuts', el.getAttribute('aria-keyshortcuts').replace(/Meta\+/g, 'Control+'));
+  });
+}
+
 // Apply translations on load
 document.addEventListener('DOMContentLoaded', () => {
   document.documentElement.lang = currentLang;
   applyTranslations();
+  localizeShortcutHints();
   const exportBtn = document.getElementById('history-export');
   if (exportBtn) exportBtn.addEventListener('click', exportHistoryCSV);
 });

@@ -1,46 +1,14 @@
-diff --git a/cmd/server/banner_test.go b/cmd/server/banner_test.go
-index b7af87b..349c75a 100644
---- a/cmd/server/banner_test.go
-+++ b/cmd/server/banner_test.go
-@@ -5,14 +5,16 @@ import (
- 	"testing"
- )
- 
--// 掩码只留首尾各两位，短密钥/空密钥整条隐去——横幅是写进 journal 的，不能出明文。
-+// 横幅不暴露凭据内容或片段。
- func TestMaskSecret(t *testing.T) {
- 	const key = "gZb95oiQqT-A7VdssgI27FO"
- 	cases := []struct{ in, want string }{
- 		{"", "(未设置)"},
- 		{"abc", "***"},
--		{key, "gZ" + strings.Repeat("*", len(key)-4) + "FO"},
--		{"密钥密钥密钥密钥密钥", "密钥" + strings.Repeat("*", 6) + "密钥"},
-+		// Length only: the first and last characters are still part of the
-+		// credential, and an operator already knows which key is configured.
-+		{key, strings.Repeat("*", len(key))},
-+		{"密钥密钥密钥密钥密钥", strings.Repeat("*", 10)},
- 	}
- 	for _, c := range cases {
- 		if got := maskSecret(c.in); got != c.want {
-@@ -28,8 +30,8 @@ func TestListenBannerReportsKeySource(t *testing.T) {
- 	t.Setenv("WB2A_API_KEY", "")
- 
- 	got := listenBanner("127.0.0.1:7863", "/etc/wb/config.json", key)
--	want := "workbuddy2api listening on 127.0.0.1:7863 (api_key=gZ" + strings.Repeat("*", len(key)-4) +
--		"FO, 来源 配置文件 /etc/wb/config.json)，管理面板 http://127.0.0.1:7863/panel/"
-+	want := "workbuddy2api listening on 127.0.0.1:7863 (api_key=" + strings.Repeat("*", len(key)) +
-+		", 来源 配置文件 /etc/wb/config.json)，管理面板 http://127.0.0.1:7863/panel/"
- 	if got != want {
- 		t.Fatalf("横幅=%q want %q", got, want)
- 	}
 diff --git a/cmd/server/config.go b/cmd/server/config.go
-index 22c299f..aec049e 100644
+index e42e4a3..5bd2258 100644
 --- a/cmd/server/config.go
 +++ b/cmd/server/config.go
-@@ -254,6 +254,12 @@ type Config struct {
+@@ -273,6 +273,15 @@ type Config struct {
  		BillingBase string `json:"billing_base"`
  	} `json:"global"`
  
++	// Resin 是本机接入的出口中继：设了 url 才生效，空 = 直连（与原部署一致）。
++	// 账号身份取请求头的 X-User-Id 而不是 Authorization——后者每小时轮换，
++	// 用它做键会让同一账号每次刷新都换一个出口 IP。
 +	Resin struct {
 +		URL      string `json:"url"`
 +		Token    string `json:"token"`
@@ -51,277 +19,260 @@ index 22c299f..aec049e 100644
  		// ChatBase 国内版 chat/模型目录上游 base 覆盖；空 = 回落内置默认
  		// https://www.workbuddy.cn（internal/upstream.New 的 ChatBaseCN，官方桌面端
 diff --git a/cmd/server/main.go b/cmd/server/main.go
-index 17c7e55..3860637 100644
+index 0b0a510..6b78ecf 100644
 --- a/cmd/server/main.go
 +++ b/cmd/server/main.go
-@@ -107,8 +107,8 @@ func main() {
- 		if errors.Is(err, fs.ErrNotExist) {
- 			// 首次运行：目录下没有配置 → 自动落一份推荐配置（含随机 api_key）再加载。
- 			// 双击 exe / 裸跑 docker 即开，无需先手工复制样例。
--			if key, werr := WriteDefault(*cfgPath); werr == nil {
--				log.Printf("config %s 不存在，已生成推荐配置（api_key=%s，记录在该文件里，可自行修改）", *cfgPath, key)
-+			if _, werr := WriteDefault(*cfgPath); werr == nil {
-+				log.Printf("config %s 不存在，已生成推荐配置（api_key 已写入该文件，可自行修改）", *cfgPath)
- 				cfg, err = Load(*cfgPath)
- 			}
- 			if err != nil {
-@@ -294,6 +294,10 @@ func main() {
- 	up.ChatBaseGlobal = cfg.Global.ChatBase
- 	up.BillingBaseGlobal = cfg.Global.BillingBase
- 	applyCNChatBase(up, cfg)
-+	if err := applyResinProxy(up, cfg); err != nil {
+@@ -290,6 +290,12 @@ func main() {
+ 		log.Fatalf("proxy pool: %v", err)
+ 	}
+ 	defer proxies.Close()
++	// 本机 Resin 中继：挂在两个 client 的 Transport.Proxy 上，经代理的 HTTPS
++	// 仍走上面的 TLSOver 拨号（代理池与它互不冲突，两者不会同时配置）。
++	if err := installResinExit(up, cfg); err != nil {
 +		p.Flush()
 +		log.Fatalf("configure resin: %v", err)
 +	}
- 	auth.SetGlobalEnabled(cfg.Global.Enabled)
- 	// model.json 本地缓存接线（context_length/max_output_tokens 四级查找链第 3 级）：
- 	// 数据目录与 state.json 同风格（Docker volume 持久化路径）。首次缺失/损坏自动
-@@ -792,16 +796,12 @@ func apiKeySource(path string) string {
- 	return "配置文件 " + path
- }
- 
--// maskSecret 只留首尾各两位便于对号入座；不足 8 位或未设置则整条隐去。
-+// maskSecret 不向运行日志泄露凭据片段。
- func maskSecret(s string) string {
- 	if s == "" {
- 		return "(未设置)"
- 	}
--	r := []rune(s)
--	if len(r) < 8 {
--		return strings.Repeat("*", len(r))
--	}
--	return string(r[:2]) + strings.Repeat("*", len(r)-4) + string(r[len(r)-2:])
-+	return strings.Repeat("*", len([]rune(s)))
- }
- 
- // panelListenPath 从 listen 地址提取 ":port" 形式，用于启动日志拼面板 URL
-@@ -1093,6 +1093,9 @@ func restartRequiredFields(current, next *Config) []string {
+ 	proxies.SetTLSOver(up.TLSOver) // 经代理的 HTTPS 与直连同一指纹、同一请求头顺序
+ 	// 出口画像（国家 / 住宅或机房 / ISP）：缺省关闭，打开后随健康探测经该代理顺手查，不参与选号。
+ 	proxies.SetExitLookup(cfg.Features.ProxyExitLookup)
+@@ -1342,6 +1348,9 @@ func restartRequiredFields(current, next *Config) []string {
+ 	changed("upstream.device_token", current.Upstream.DeviceToken, next.Upstream.DeviceToken)
+ 	changed("upstream.device_token_file", current.Upstream.DeviceTokenFile, next.Upstream.DeviceTokenFile)
+ 	changed("upstream.passthrough_ip", current.Upstream.PassthroughIP, next.Upstream.PassthroughIP)
++	// resin 只在装配期写进两个 Transport 的 Proxy 函数与已建好的派生池
++	// （见 installResinExit），保存后不重启就等于没改。
++	changed("resin", current.Resin, next.Resin)
  	changed("features.three_d_auto_token", current.Features.ThreeDAutoToken, next.Features.ThreeDAutoToken)
- 	// cn.chat_base / cn.billing_base 同样只在装配期写进上游 client（请求路径并发读取，不做热改）。
- 	changed("cn.chat_base", current.CN.ChatBase, next.CN.ChatBase)
-+	changed("resin.url", current.Resin.URL, next.Resin.URL)
-+	changed("resin.token", current.Resin.Token, next.Resin.Token)
-+	changed("resin.platform", current.Resin.Platform, next.Resin.Platform)
- 	changed("cn.billing_base", current.CN.BillingBase, next.CN.BillingBase)
- 	changed("global.enabled", current.Global.Enabled, next.Global.Enabled)
- 	changed("global.chat_base", current.Global.ChatBase, next.Global.ChatBase)
+ 	// cn.chat_base / cn.billing_base / cn.billing_fallback 同样只在装配期写进上游
+ 	// client（请求路径并发读取，不做热改）。
 diff --git a/cmd/server/resin.go b/cmd/server/resin.go
 new file mode 100644
-index 0000000..e1c65cc
+index 0000000..46f3cb1
 --- /dev/null
 +++ b/cmd/server/resin.go
-@@ -0,0 +1,9 @@
-+package main
-+
-+import "github.com/misakano7545/workbuddy2api-panel/internal/upstream"
-+
-+func applyResinProxy(up *upstream.Client, cfg *Config) error {
-+	return up.SetResinProxy(upstream.ResinProxy{
-+		URL: cfg.Resin.URL, Token: cfg.Resin.Token, Platform: cfg.Resin.Platform,
-+	})
-+}
-diff --git a/cmd/server/resin_test.go b/cmd/server/resin_test.go
-new file mode 100644
-index 0000000..792ead0
---- /dev/null
-+++ b/cmd/server/resin_test.go
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,87 @@
 +package main
 +
 +import (
++	"errors"
 +	"net/http"
-+	"slices"
-+	"testing"
++	"net/url"
++	"strings"
 +
 +	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 +)
 +
-+func TestLocalResinConfiguration(t *testing.T) {
++// resinExit routes one account through the operator's Resin relay.
++//
++// It is an http.Transport Proxy function rather than a replacement Transport:
++// the upstream client's transport now owns the TLS fingerprint and the header
++// order, and swapping it for a plain one -- which the previous resin patch did --
++// put every proxied request back on Go's stock handshake.
++//
++// The account identity is the outgoing X-User-Id, not Authorization: the access
++// token rotates hourly, and using it would move an account to a new egress IP on
++// every refresh. Resin's username syntax is "<platform>.<account>".
++type resinExit struct {
++	base     *url.URL
++	token    string
++	platform string
++}
++
++// newResinExit returns nil for an unconfigured relay, so a deployment that never
++// set one keeps its direct egress.
++func newResinExit(cfg *Config) (*resinExit, error) {
++	raw := strings.TrimSpace(cfg.Resin.URL)
++	if raw == "" {
++		return nil, nil
++	}
++	base, err := url.Parse(raw)
++	if err != nil || base.Hostname() == "" || base.User != nil || base.Fragment != "" ||
++		(base.Scheme != "http" && base.Scheme != "https") {
++		return nil, errors.New("resin.url must be an absolute HTTP(S) URL without credentials or fragment")
++	}
++	platform := strings.TrimSpace(cfg.Resin.Platform)
++	if platform == "" {
++		platform = "Default"
++	}
++	return &resinExit{base: base, token: cfg.Resin.Token, platform: platform}, nil
++}
++
++// Proxy is safe for concurrent use: it only reads its own settled fields.
++func (r *resinExit) Proxy(req *http.Request) (*url.URL, error) {
++	exit := *r.base
++	account := strings.TrimSpace(req.Header.Get("X-User-Id"))
++	switch {
++	case account != "":
++		exit.User = url.UserPassword(r.platform+"."+account, r.token)
++	case r.token != "":
++		// Catalogs, usage refreshes and health probes carry no account; they
++		// still leave through the relay, on its default pool.
++		exit.User = url.UserPassword(r.platform, r.token)
++	}
++	return &exit, nil
++}
++
++// installResinExit points both outbound clients at the relay before the server
++// starts serving, so no request can take the direct route by mistake.
++//
++// It must run AFTER the per-credential connection pools exist: a derived pool is
++// a clone of the base transport, and chat picks the derived one. Setting Proxy
++// only on the base (what the earlier patch did) left every chat request -- the
++// only traffic this relay exists for -- on the direct route. ApplyBase then
++// pushes the Proxy function into the pools already created.
++func installResinExit(up *upstream.Client, cfg *Config) error {
++	exit, err := newResinExit(cfg)
++	if err != nil || exit == nil {
++		return err
++	}
++	for _, cl := range []*http.Client{up.HTTP, up.ChatHTTP} {
++		if cl == nil {
++			continue
++		}
++		transport, ok := cl.Transport.(*http.Transport)
++		if !ok {
++			return errors.New("resin requires the stock HTTP transport the upstream client builds")
++		}
++		transport.Proxy = exit.Proxy
++	}
++	up.ApplyBase()
++	return nil
++}
+diff --git a/cmd/server/resin_test.go b/cmd/server/resin_test.go
+new file mode 100644
+index 0000000..f05de4e
+--- /dev/null
++++ b/cmd/server/resin_test.go
+@@ -0,0 +1,110 @@
++package main
++
++import (
++	"net/http"
++	"testing"
++
++	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
++
++	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
++)
++
++// The relay is bound per account from the outgoing X-User-Id. Two accounts must
++// resolve to two identities: one shared identity would put every account on a
++// single egress IP, which is exactly what this feature exists to avoid.
++func TestResinProxyPerAccountIdentity(t *testing.T) {
 +	cfg, err := ParseConfig([]byte(`{"resin":{"url":"http://127.0.0.1:12260","token":"synthetic","platform":"pool"}}`))
 +	if err != nil {
 +		t.Fatal(err)
 +	}
-+	u := upstream.New()
-+	if err := applyResinProxy(u, cfg); err != nil {
++	exit, err := newResinExit(cfg)
++	if err != nil || exit == nil {
++		t.Fatalf("configured relay produced no exit: %v", err)
++	}
++
++	first, _ := http.NewRequest("POST", "https://copilot.tencent.com/v2/chat/completions", nil)
++	first.Header.Set("X-User-Id", "user_a")
++	second, _ := http.NewRequest("POST", "https://copilot.tencent.com/v2/chat/completions", nil)
++	second.Header.Set("X-User-Id", "user_b")
++	a, err := exit.Proxy(first)
++	if err != nil {
 +		t.Fatal(err)
 +	}
-+	r, _ := http.NewRequest("GET", "https://example.invalid/", nil)
-+	r.Header.Set("X-User-Id", "a")
-+	p, err := u.HTTP.Transport.(*http.Transport).Proxy(r)
-+	if err != nil || p.User.Username() != "pool.a" {
-+		t.Fatal("config not applied")
++	b, _ := exit.Proxy(second)
++	if a.Host != "127.0.0.1:12260" || a.Scheme != "http" {
++		t.Fatalf("exit = %s://%s, want http://127.0.0.1:12260", a.Scheme, a.Host)
 +	}
-+	previous := *cfg
-+	previous.Resin.URL, previous.Resin.Token, previous.Resin.Platform = "", "", ""
-+	for _, name := range []string{"resin.url", "resin.token", "resin.platform"} {
-+		if !slices.Contains(restartRequiredFields(&previous, cfg), name) {
-+			t.Fatalf("missing restart marker %s", name)
-+		}
++	if pw, _ := a.User.Password(); pw != "synthetic" || a.User.Username() != "pool.user_a" {
++		t.Fatalf("first identity = %q/%q", a.User.Username(), pw)
++	}
++	if b.User.Username() != "pool.user_b" || b.User.Username() == a.User.Username() {
++		t.Fatalf("two accounts resolved to %q and %q", a.User.Username(), b.User.Username())
++	}
++	if first.URL.Host != "copilot.tencent.com" {
++		t.Fatalf("target host was rewritten to %q", first.URL.Host)
++	}
++
++	// A request with no account still leaves through the relay's default pool.
++	anonymous, _ := http.NewRequest("GET", "https://copilot.tencent.com/v1/models", nil)
++	if u, _ := exit.Proxy(anonymous); u.User.Username() != "pool" {
++		t.Fatalf("anonymous identity = %q", u.User.Username())
++	}
++
++	// An unconfigured relay must leave an existing deployment exactly as it was.
++	empty, _ := ParseConfig([]byte(`{}`))
++	if unused, err := newResinExit(empty); err != nil || unused != nil {
++		t.Fatalf("empty config produced an exit: %v %v", unused, err)
 +	}
 +	cfg.Resin.URL = "relative"
-+	if err := applyResinProxy(upstream.New(), cfg); err == nil {
++	if _, err := newResinExit(cfg); err == nil {
 +		t.Fatal("invalid proxy silently bypassed")
 +	}
-+}
-diff --git a/internal/panel/app.js b/internal/panel/app.js
-index 41bedf0..8d170ea 100644
---- a/internal/panel/app.js
-+++ b/internal/panel/app.js
-@@ -789,9 +789,40 @@ function renderUpdateStatus(update) {
-   $('btnUpdateInstall').disabled = updateBusy || !!update.installing;
-   $('btnUpdateRelease').hidden = (!update.update_available && !unknown) || !!update.can_install || !update.release_url;
-   $('btnUpdateCheck').disabled = updateBusy || !!update.installing;
-+  if (update.managed) {
-+    note.textContent = '官方 Release：' + note.textContent;
-+    $('navUpdate').textContent = '官方有更新';
-+  }
-+  $('btnUpdateCheck').textContent = update.managed ? '检查官方 Release' : '检查更新';
-+  renderManagedUpdate(update.managed);
-   renderUpdateChannel(update);
- }
- 
-+function renderManagedUpdate(managed) {
-+  const el = $('managedUpdateStatus');
-+  if (!el) return;
-+  el.hidden = !managed;
-+  if (!managed) return;
-+  const rows = ['托管更新 · 由外部服务管理安装与回退', '上方自动更新设置仅适用于官方安装器，不控制托管检查定时器。'];
-+  const installed = managed.installed;
-+  rows.push(installed ? '已部署源码：' + installed.source_sha + '\n补丁：' + installed.patch_sha256 + '\n二进制：' + installed.binary_sha256 : '已部署版本：未知');
-+  const check = managed.check;
-+  const stages = {prepare:'准备',fetch:'获取源码',checkout:'检出源码',patch:'应用补丁',vet:'静态检查',test:'测试',build:'构建',health:'健康检查',activate:'切换服务',commit:'记录部署',cleanup:'清理旧记录'};
-+  if (check) {
-+    rows.push('最近检查：' + new Date(check.checked_at).toLocaleString());
-+    rows.push('目标源码：' + (check.target_source_sha || '未知'));
-+    rows.push('状态：' + ({running:'执行中',succeeded:'检查通过',failed:'失败'}[check.result] || '未知') + ' · ' + (stages[check.stage] || '未知阶段') + (check.result === 'failed' ? ' · 退出码 ' + check.exit_code : ''));
-+    if (check.rollback_failed) rows.push('回退未验证，请检查服务与托管更新日志。');
-+  } else {
-+    rows.push('最近检查：未知');
-+  }
-+  if (managed.stale) rows.push('检查记录已超过两小时，当前状态未知。请检查托管更新定时器。');
-+  if (managed.error) rows.push('部分托管记录不可用，请检查状态目录和读取权限。');
-+  if (check?.result === 'failed') rows.push('请查看托管更新日志；本页不会启动或重试安装。');
-+  el.textContent = rows.join('\n');
-+  el.style.color = managed.stale || managed.error || check?.result === 'failed' ? 'var(--warn)' : '';
-+}
 +
- // renderUpdateChannel 展示「更新走哪条通道」与上次失败的归因（issue #198）。
- //
- // 现场痛点：api.github.com 通、release-assets 被拦时，面板只显示一句原始超时文本，
-@@ -871,6 +902,7 @@ async function checkForUpdates() {
-     let message = '当前已是最新版本';
-     if (update.current_known === false) message = unknownVersionNote(update);
-     else if (update.update_available) message = '发现新版本 v' + update.latest_version;
-+    if (update.managed) message = '官方 Release：' + message;
-     toast(message, update.update_available ? 'ok' : '');
-   } catch (e) {
-     try { renderUpdateStatus(await api('update')); } catch (_) {}
-@@ -878,7 +910,7 @@ async function checkForUpdates() {
-   } finally {
-     updateBusy = false;
-     if (updateData) renderUpdateStatus(updateData);
--    button.textContent = '检查更新';
-+    button.textContent = updateData?.managed ? '检查官方 Release' : '检查更新';
-   }
- }
- 
-diff --git a/internal/panel/index.html b/internal/panel/index.html
-index 6b501b4..4daa78f 100644
---- a/internal/panel/index.html
-+++ b/internal/panel/index.html
-@@ -1602,6 +1602,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
-               <button type="button" class="primary" id="btnUpdateInstall" hidden>立即更新</button>
-             </div>
-             <div id="updateProbeOut" class="hint" style="margin-top:6px" hidden></div>
-+            <div id="managedUpdateStatus" class="hint" role="status" style="margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere" hidden></div>
-           </div>
-         </div>
- 
-diff --git a/internal/panel/local_managed_status_test.go b/internal/panel/local_managed_status_test.go
-new file mode 100644
-index 0000000..91903cb
---- /dev/null
-+++ b/internal/panel/local_managed_status_test.go
-@@ -0,0 +1,77 @@
-+package panel
-+
-+import (
-+	"encoding/json"
-+	"net/http/httptest"
-+	"os"
-+	"os/exec"
-+	"path/filepath"
-+	"testing"
-+
-+	"github.com/misakano7545/workbuddy2api-panel/internal/updater"
-+)
-+
-+func TestLocalManagedStatusRequiresPanelAuthentication(t *testing.T) {
-+	t.Setenv("WB2A_STATE_DIR", t.TempDir())
-+	p := New(Config{APIKey: "test-key", Updater: updater.New("dev", "", "", updater.Settings{})})
-+	for _, authenticated := range []bool{false, true} {
-+		r := httptest.NewRequest("GET", "/panel/api/update", nil)
-+		if authenticated {
-+			r.Header.Set("Authorization", "Bearer test-key")
-+		}
-+		w := httptest.NewRecorder()
-+		p.ServeHTTP(w, r)
-+		if !authenticated {
-+			if w.Code != 401 {
-+				t.Fatalf("unauthenticated status=%d", w.Code)
-+			}
-+			continue
-+		}
-+		var st updater.Status
-+		if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
-+			t.Fatal(err)
-+		}
-+		if w.Code != 200 || st.Managed == nil || st.Managed.Check != nil || st.CanInstall {
-+			t.Fatalf("managed unknown: %+v", st)
-+		}
-+		b, _ := json.Marshal(p.updateSnapshot())
-+		if err := json.Unmarshal(b, &st); err != nil || st.Managed == nil {
-+			t.Fatal("overview lost managed status")
-+		}
++	// The derived pool is the one chat actually dials (see below).
++	full, _ := ParseConfig([]byte(`{"resin":{"url":"http://127.0.0.1:12260","token":"synthetic"}}`))
++	up := upstream.New()
++	// Chat runs on a per-credential clone of the base transport (connpool.go),
++	// and chat is the only traffic the relay exists for. A derived pool made
++	// before the relay is installed keeps whatever Proxy the base had, so the
++	// install must push it into the pools already created. This is exactly the
++	// deployment bug the live run showed: the base carried the relay, chat did
++	// not.
++	early := up.DerivedTransport(&auth.Auth{UID: "inspect", AccessToken: "synthetic"})
++	if early == nil || early.Proxy != nil {
++		t.Fatal("test needs a derived pool without a proxy before install")
 +	}
-+}
-+
-+func TestLocalManagedUpdateFrontend(t *testing.T) {
-+	node, err := exec.LookPath("node")
-+	if err != nil {
-+		t.Skip("node unavailable")
-+	}
-+	script := `
-+const fs=require('fs'),vm=require('vm'),assert=require('assert');
-+const src=fs.readFileSync(process.argv[2],'utf8'), nodes=new Map();
-+const ctx={$:id=>{if(!nodes.has(id)) nodes.set(id,{textContent:'',style:{}});return nodes.get(id)}};
-+vm.createContext(ctx);
-+vm.runInContext('let updateData=null,updateBusy=false;\n'+src.slice(src.indexOf('function displayVersion('),src.indexOf('async function loadOverview(')),ctx);
-+const managed={installed:{source_sha:'deployed-source',patch_sha256:'patched',binary_sha256:'binary'},check:{checked_at:'2026-11-19T00:00:00Z',target_source_sha:'candidate',stage:'patch',result:'failed',exit_code:1}};
-+ctx.renderUpdateStatus({current_version:'dev',current_known:false,latest_version:'2026.11.19.1000',update_available:false,can_install:false,managed});
-+const text=nodes.get('managedUpdateStatus').textContent;
-+assert(text.includes('deployed-source')&&text.includes('candidate')&&text.includes('应用补丁')&&text.includes('失败'));
-+assert(!text.includes('已是最新'));
-+assert(nodes.get('updateNote').textContent.startsWith('官方 Release：'));
-+assert.equal(nodes.get('btnUpdateCheck').textContent,'检查官方 Release');
-+ctx.renderManagedUpdate({...managed,stale:true});
-+assert(nodes.get('managedUpdateStatus').textContent.includes('当前状态未知'));
-+ctx.renderManagedUpdate({error:'check_unavailable'});
-+assert(nodes.get('managedUpdateStatus').textContent.includes('最近检查：未知'));
-+ctx.renderManagedUpdate({...managed,check:{...managed.check,rollback_failed:true}});
-+assert(nodes.get('managedUpdateStatus').textContent.includes('回退未验证'));
-+ctx.renderManagedUpdate(null);assert.equal(nodes.get('managedUpdateStatus').hidden,true);
-+`
-+	path := filepath.Join(t.TempDir(), "managed.cjs")
-+	if err := os.WriteFile(path, []byte(script), 0600); err != nil {
++	if err := installResinExit(up, full); err != nil {
 +		t.Fatal(err)
 +	}
-+	if out, err := exec.Command(node, path, "app.js").CombinedOutput(); err != nil {
-+		t.Fatalf("node: %v\n%s", err, out)
++	if early.Proxy == nil {
++		t.Fatal("derived pool bypassed the relay: it kept the pre-install proxy")
++	}
++	// And it is the relay's function, not some stale one left behind.
++	if exit, err := early.Proxy(first); err != nil || exit == nil || exit.Host != "127.0.0.1:12260" {
++		t.Fatalf("derived pool proxy = %v %v, want the relay", exit, err)
++	}
++	// Both outbound clients are pointed at it, and the transport keeps the TLS
++	// fingerprint dialer -- losing that is what swapping in a plain transport
++	// would have done.
++	for _, cl := range []*http.Client{up.HTTP, up.ChatHTTP} {
++		tr := cl.Transport.(*http.Transport)
++		if tr.Proxy == nil || tr.DialTLSContext == nil {
++			t.Fatal("relay installed without the fingerprint dialer")
++		}
++	}
++	// The pool's own Proxy function binds each account to its relay identity.
++	for _, uid := range []string{"account_one", "account_two"} {
++		probe, _ := http.NewRequest("GET", "https://copilot.tencent.com/v1/models", nil)
++		probe.Header.Set("X-User-Id", uid)
++		exit, err := early.Proxy(probe)
++		if err != nil || exit == nil {
++			t.Fatalf("%s: relay not used: %v", uid, err)
++		}
++		if exit.Host != "127.0.0.1:12260" {
++			t.Fatalf("%s: relay = %s, want 127.0.0.1:12260", uid, exit.Host)
++		}
++		if exit.User.Username() != "Default."+uid {
++			t.Fatalf("%s: relay identity = %q", uid, exit.User.Username())
++		}
 +	}
 +}
+diff --git a/config.example.json b/config.example.json
+index 969812b..3c0c1e0 100644
+--- a/config.example.json
++++ b/config.example.json
+@@ -83,6 +83,12 @@
+     "billing_base": "",
+     "billing_fallback": []
+   },
++  "resin": {
++    "_comment": "本地补丁新增的 Resin 出口中继（cmd/server/resin.go）：设了 url 才生效，空 = 直连。url 为 http(s)://host:port；token 为 Resin 的访问令牌；platform 是 Resin 用户名前缀（空 = Default）。按请求的 X-User-Id 分账号固定出口 IP，改这里需重启生效。",
++    "url": "",
++    "token": "",
++    "platform": ""
++  },
+   "upstream": {
+     "timeout_seconds": 120,
+     "tls_fingerprint": "node",
 diff --git a/internal/panel/models_busy_cache_test.go b/internal/panel/models_busy_cache_test.go
-index 28cc367..17a79af 100644
+index 28cc367..504b774 100644
 --- a/internal/panel/models_busy_cache_test.go
 +++ b/internal/panel/models_busy_cache_test.go
 @@ -6,6 +6,7 @@ import (
@@ -332,11 +283,14 @@ index 28cc367..17a79af 100644
  	"testing"
  
  	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
-@@ -27,18 +28,18 @@ func TestPanelModelsBusyFailureDoesNotBlockCache(t *testing.T) {
+@@ -27,18 +28,21 @@ func TestPanelModelsBusyFailureDoesNotBlockCache(t *testing.T) {
  	auth.SetGlobalEnabled(true)
  	defer auth.SetGlobalEnabled(prev)
  
 -	var cfgHits, busyHits int
++	// The upstream probes this exercises run concurrently, so the counters
++	// they report into are atomic: a plain int here is a data race in the test,
++	// not in the code under test.
 +	var cfgHits, busyHits atomic.Int64
  	up := &upstream.Client{
  		HTTP: &http.Client{Transport: fakeRoundTripper(func(r *http.Request) (*http.Response, error) {
@@ -354,7 +308,7 @@ index 28cc367..17a79af 100644
  				body = `{"code":0,"data":{"models":[` +
  					`{"id":"fast-model","name":"Fast","maxInputTokens":200000,"maxOutputTokens":32000},` +
  					`{"id":"gpt-6-astra","name":"GPT-6-Astra","maxInputTokens":1000000,"maxOutputTokens":128000,` +
-@@ -82,10 +83,10 @@ func TestPanelModelsBusyFailureDoesNotBlockCache(t *testing.T) {
+@@ -82,10 +86,10 @@ func TestPanelModelsBusyFailureDoesNotBlockCache(t *testing.T) {
  	if _, ok := first["busy_errs"]; !ok {
  		t.Errorf("繁忙度失败应在 busy_errs 里可见（不静默）: %v", first)
  	}
@@ -367,7 +321,7 @@ index 28cc367..17a79af 100644
  
  	// 第二轮：目录缓存必须已写入（此前的实现因为 busy 404 恒非空而永不写缓存）。
  	code, second := call()
-@@ -94,9 +95,9 @@ func TestPanelModelsBusyFailureDoesNotBlockCache(t *testing.T) {
+@@ -94,9 +98,9 @@ func TestPanelModelsBusyFailureDoesNotBlockCache(t *testing.T) {
  	}
  	if cached, _ := second["cached"].(bool); !cached {
  		t.Fatalf("繁忙度失败后目录仍应进缓存，实际 cached=%v（cfgHits=%d busyHits=%d）",
@@ -376,1130 +330,205 @@ index 28cc367..17a79af 100644
  	}
 -	if cfgHits != cfgAfterFirst {
 -		t.Fatalf("命中缓存后不应再探 /v3/config，首轮 %d → 现在 %d", cfgAfterFirst, cfgHits)
-+	if got := cfgHits.Load(); got != cfgAfterFirst {
-+		t.Fatalf("命中缓存后不应再探 /v3/config，首轮 %d → 现在 %d", cfgAfterFirst, got)
++	if cfgHits.Load() != cfgAfterFirst {
++		t.Fatalf("命中缓存后不应再探 /v3/config，首轮 %d → 现在 %d", cfgAfterFirst, cfgHits.Load())
  	}
  }
 diff --git a/internal/scheduler/scheduler_test.go b/internal/scheduler/scheduler_test.go
-index 115270e..fa2dbd1 100644
+index bfeda0b..0b4c3b4 100644
 --- a/internal/scheduler/scheduler_test.go
 +++ b/internal/scheduler/scheduler_test.go
-@@ -121,8 +121,13 @@ func TestRunCatchesUpMissedSlots(t *testing.T) {
+@@ -7,6 +7,7 @@ import (
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"os"
++	"os/exec"
+ 	"path/filepath"
+ 	"strings"
+ 	"sync"
+@@ -124,8 +125,16 @@ func TestRunCatchesUpMissedSlots(t *testing.T) {
  	defer func() { wakeupGraceDelay = old }()
  
  	ctx, cancel := context.WithCancel(context.Background())
 -	defer cancel()
 -	go s.Run(ctx)
++	// Run 在补跑之后先等满 wakeupGraceDelay 才进入主循环，所以 cancel 返回不等于
++	// Run 已退出。Caller 一返回，后面的用例会 reset 全局变量（wakeupGraceDelay、
++	// time.Local）而滞留的 Run 可能仍在派发批次——go test -race 报在这里，报的是
++	// 别的用例（TestWaitSlotFiresAtWallclock），现场与被改的那个对不上。必须等
++	// Run 真正返回再放开这些全局。
 +	done := make(chan struct{})
-+	go func() { s.Run(ctx); close(done) }()
-+	defer func() {
-+		cancel()
-+		// Join before restoring wakeupGraceDelay or the caller's time.Local.
-+		<-done
++	go func() {
++		defer close(done)
++		s.Run(ctx)
 +	}()
  
  	// 补跑在 Run 进入主循环之前派发；命中即退出，不等固定时长。
  	deadline := time.Now().Add(10 * time.Second)
-diff --git a/internal/server/handler.go b/internal/server/handler.go
-index 9c45a60..7ab5410 100644
---- a/internal/server/handler.go
-+++ b/internal/server/handler.go
-@@ -1286,7 +1286,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 	// ttfb 首 token 等待（仅流式有观测；非流式传 0 = 无观测，速率不扣减）。
- 	// 显式入参而不是读 st.ttfb：后者在流式分支里是**调用之后**才赋值的，
- 	// 靠顺序传递会让将来重排代码时静默把速率算回旧的错口径（吸收上游 8b18ab8）。
--	recordAttempt := func(uid string, delta pool.TokenUsageDelta, credit float64, hasCredit bool, started time.Time, ttfb time.Duration) {
-+	recordAttempt := func(uid string, delta pool.TokenUsageDelta, credit float64, hasCredit bool, latency, ttfb time.Duration, succeeded bool) {
- 		// 请求指标（PR #71）：每次尝试累加 retry 次数与 token 口径。
- 		st.attempts++
- 		if delta.HasPromptTokens {
-@@ -1304,7 +1304,6 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 		if delta.Model == "" {
- 			delta.Model = peek.Model
- 		}
--		latency := time.Since(started)
- 		latencyMs := latency.Milliseconds()
- 		if latencyMs < 1 {
- 			latencyMs = 1
-@@ -1323,8 +1322,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 		}
- 		h.cfg.Pool.RecordTokenUsage(uid, delta)
- 
--		// 用量时序记录。ok 以「上游是否给了 usage」判定：空 delta 意味着这次尝试
--		// 没拿到任何 token 统计（传输错误 / >=400 / 解析失败），计为失败尝试。
-+		// 失败尝试仍保留已观测 usage，不能以有 token 统计代替执行成功。
- 		// 失败也计入请求数——否则重试放大在「用量」视图里看不见。
- 		if h.cfg.Usage != nil {
- 			realm := "cn"
-@@ -1348,7 +1346,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 				CacheHitTokens:   delta.CacheHitTokens,
- 				CacheMissTokens:  delta.CacheMissTokens,
- 				HasCache:         delta.HasCacheTokens,
--			}, delta.HasTotalTokens || delta.HasCompletionTokens || delta.HasPromptTokens)
-+			}, succeeded)
- 		}
+@@ -133,9 +142,15 @@ func TestRunCatchesUpMissedSlots(t *testing.T) {
+ 		time.Sleep(10 * time.Millisecond)
  	}
- 
-@@ -1581,7 +1579,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 			// 连败兜底（issue #114）：喂连败计数——连不上上游是「不知道原因的失败」，
- 			// 连败 N 次临时出池，单次/偶发不罚（NoteFailures 内部达阈才动作）。
- 			// 上游 client 已打 transport error 日志。
--			recordAttempt(acct.UID, pool.TokenUsageDelta{}, 0, false, attemptStarted, 0)
-+			recordAttempt(acct.UID, pool.TokenUsageDelta{}, 0, false, time.Since(attemptStarted), 0, false)
- 			st.status = http.StatusServiceUnavailable
- 			lastErr = terr
- 			if proxypool.IsError(terr) {
-@@ -1615,7 +1613,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 			continue
- 		}
- 		if status >= 400 {
--			recordAttempt(acct.UID, pool.TokenUsageDelta{}, 0, false, attemptStarted, 0)
-+			recordAttempt(acct.UID, pool.TokenUsageDelta{}, 0, false, time.Since(attemptStarted), 0, false)
- 			st.status = status
- 			var kind upstream.ErrKind
- 			if uerr != nil {
-@@ -1918,7 +1916,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 				// 客户端一个字节没收到，但续写层在首帧之前可能已经跑完过一段（零输出的首段
- 				// 触发了救援重发、救援段才吐出 error 帧）：那一段已经计费，照实记账。
- 				bd, bc, _, bhc := billedDelta(cont.billedUsage())
--				recordAttempt(acct.UID, bd, bc, bhc, attemptStarted, 0)
-+				recordAttempt(acct.UID, bd, bc, bhc, time.Since(attemptStarted), 0, false)
- 				st.status = http.StatusServiceUnavailable
- 				st.outcome = reqlog.OutcomeStreamError
- 				// 上游 body 是活的（200 长流），随轮转立即关闭，不留给函数末尾的 defer 堆 fd。
-@@ -1999,7 +1997,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 			if u := cont.billedUsage(); u != nil {
- 				bill, credit, total, hasCredit = billedDelta(u)
- 			}
--			recordAttempt(acct.UID, bill, credit, hasCredit, attemptStarted, stats.TTFB())
-+			recordAttempt(acct.UID, bill, credit, hasCredit, time.Since(attemptStarted), stats.TTFB(), st.outcome == reqlog.OutcomeSuccess)
- 			if n, ok := stats.Thinking(); ok {
- 				st.think = n
- 			}
-@@ -2068,17 +2066,21 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 			rc.Close()
- 			return
- 		}
--		resp, err := upstream.Aggregate(rc)
--		rc.Close()
--		if err != nil {
--			recordAttempt(acct.UID, pool.TokenUsageDelta{}, 0, false, attemptStarted, 0)
--			// 调用方先走了（前置 CDN 回源超时、AsyncOpenAI 类客户端 timeout、用户点停止）：
--			// 上游当时还在正常输出，网关也没出错。此前一律记 502 upstream_parse，把别人掐断
--			// 报成上游故障——线上一天 11 次，全部恰好 total=15.0s、tok=-、do=1~3s（上游头已回、
--			// 正文还在流），src 全是 43.174/43.175 的 EdgeOne 回源节点。
--			// 实测（2026-10-29）：EdgeOne 回源默认 15s 超时，直连与非 EdgeOne 入口同请求 39.4s / 16.8s 均 200。
--			// 499 = nginx 的 client closed request，与真 5xx 一眼可分；不写响应体（连接已关）。
--			// 文案保留 err 原文（含 "context canceled"），错误汇总按「客户端中断/info」归类。
-+		recordAggregate := func(resp map[string]any, latency time.Duration, succeeded bool) {
-+			credit, total, hasCredit := usageCreditTotal(resp)
-+			recordAttempt(acct.UID, usageDeltaFromResponse(resp), credit, hasCredit, latency, 0, succeeded)
-+			if hasCredit {
-+				st.credit, st.hasCredit = st.credit+credit, true
-+				h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, total)
-+			}
-+		}
-+		failAggregate := func(resp map[string]any, err error) {
-+			ud := usageDeltaFromResponse(resp)
-+			st.toks = completionTokens(resp)
-+			if ud.HasCacheTokens {
-+				st.cacheHit, st.cacheMiss, st.hasCache = int(ud.CacheHitTokens), int(ud.CacheMissTokens), true
-+			}
-+			// 取消仍保留已观测用量，但不写响应或误记成上游解析失败。
- 			if cerr := r.Context().Err(); cerr != nil {
- 				log.Printf("WARN: [server] sync acct=%s model=%s: 调用方断开（%v），上游输出已丢弃（CDN 回源超时常见于 EdgeOne 默认 15s）",
- 					logfmt.Label(acct.UID, acct.Nickname), bareModel, cerr)
-@@ -2090,21 +2092,34 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 			// 与流式空流那条 WARN 对称——此前这条只写响应不落日志，运维侧只能看到
- 			// 一行 sync 502，无从判断是上游空体还是别的（同一失败在流式路径有 WARN）。
- 			log.Printf("WARN: [server] sync acct=%s model=%s: upstream parse failed: %v", logfmt.Label(acct.UID, acct.Nickname), bareModel, err)
--			writeOpenAIError(w, http.StatusBadGateway, "upstream_parse", err.Error())
-+			if resp["error"] != nil {
-+				writeJSON(w, http.StatusBadGateway, resp)
-+			} else {
-+				writeOpenAIError(w, http.StatusBadGateway, "upstream_parse", err.Error())
-+			}
- 			st.status = http.StatusBadGateway
- 			st.outcome = reqlog.OutcomeHTTPError
- 			return
- 		}
-+		resp, err := upstream.Aggregate(rc)
-+		rc.Close()
-+		recordAggregate(resp, time.Since(attemptStarted), err == nil)
-+		if err != nil {
-+			failAggregate(resp, err)
-+			return
-+		}
- 		// 空截断救援（见 starved.go）：额度被思考吃光、正文零字节。非流式这一侧
- 		// 没有 continueReader，救援在这里做——同预算关思考重发一次、重新聚合。
--		// billUsage 救援重发成功时两次调用 usage 的纯求和（记账口径，与流式 continueReader.billed
--		// 同理）：被丢弃的首个聚合体也是一次计费的上游调用。nil = 只有一次调用，按 resp 记。
-+		// billUsage 仅汇总成功救援的历史用量；每次执行已独立结算，不能再计费一次。
- 		var billUsage map[string]any
- 		if aggregateStarved(resp) && bodyHasOutputLimit(body) {
- 			if rb, ok := starvedRetryBodyWithFloor(body, h.cfg.Upstream.OutputBudgetFloor(acct.Realm(), curModel, hopTiming.Effort)); ok {
-+				rescueStarted := time.Now()
- 				if rc2, st2, _, e2 := h.cfg.Upstream.ChatStreamContext(r.Context(), acct, rb, clientIP, chatMeta, nil); e2 == nil && st2 < 400 && rc2 != nil {
--					if resp2, e3 := upstream.Aggregate(rc2); e3 == nil {
--						rc2.Close()
-+					resp2, e3 := upstream.Aggregate(rc2)
-+					rc2.Close()
-+					recordAggregate(resp2, time.Since(rescueStarted), e3 == nil)
-+					if e3 == nil {
- 						// 客户端只收到救援这次的内容，看到的 usage 也只是这次的；记账两次相加。
- 						u1, _ := resp["usage"].(map[string]any)
- 						u2, _ := resp2["usage"].(map[string]any)
-@@ -2115,7 +2130,10 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 						log.Printf("INFO: [starved] non-stream acct=%s model=%s: 预算被思考吃光（正文 0B）→ 同额度关思考重发成功",
- 							logfmt.Label(acct.UID, acct.Nickname), bareModel)
- 					} else {
--						rc2.Close()
-+						if resp2["error"] != nil {
-+							failAggregate(resp2, e3)
-+							return
-+						}
- 						log.Printf("WARN: [starved] non-stream acct=%s model=%s: 重发聚合失败: %v",
- 							logfmt.Label(acct.UID, acct.Nickname), bareModel, e3)
- 					}
-@@ -2123,6 +2141,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 					if rc2 != nil {
- 						rc2.Close()
- 					}
-+					recordAggregate(nil, time.Since(rescueStarted), false)
- 					log.Printf("WARN: [starved] non-stream acct=%s model=%s: 关思考重发失败（status=%d err=%v）→ 保留原截断响应",
- 						logfmt.Label(acct.UID, acct.Nickname), bareModel, st2, e2)
- 				}
-@@ -2143,33 +2162,34 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
- 		st.toolsDeclared = len(declaredTools)
- 		st.toolCalls = toolCallCount(resp)
- 		ud := usageDeltaFromResponse(resp)
--		credit, total, hasCredit := usageCreditTotal(resp)
- 		if billUsage != nil {
--			ud, credit, total, hasCredit = billedDelta(billUsage)
-+			ud, _, _, _ = billedDelta(billUsage)
-+		}
-+		st.promptTokens, st.completionTokens, st.totalTokens = ud.PromptTokens, ud.CompletionTokens, ud.TotalTokens
-+		if !ud.HasTotalTokens {
-+			st.totalTokens = st.promptTokens + st.completionTokens
- 		}
--		recordAttempt(acct.UID, ud, credit, hasCredit, attemptStarted, 0)
- 		// 模型名回显（issue #30，与流式 WithModelEcho 同语义）：聚合体的 model
- 		// 覆写回客户端原发名，严格校验客户端不当场报错。
- 		if modelEcho != "" {
- 			resp["model"] = modelEcho
- 		}
--		writeJSON(w, http.StatusOK, resp)
--		st.status = http.StatusOK
--		st.outcome = reqlog.OutcomeSuccess
- 		st.toks = completionTokens(resp)
- 		if ud.HasCacheTokens {
- 			st.cacheHit, st.cacheMiss, st.hasCache = int(ud.CacheHitTokens), int(ud.CacheMissTokens), true
- 		}
--		// WARN 信号（issue #92 同步）：与流式路径同口径（st.promptTokens 已由
--		// recordAttempt 按本次观测填入）。
-+		// WARN 信号（issue #92 同步）：prompt 与 cache 均使用以上历史汇总口径。
- 		if st.hasCache {
- 			cacheMissWarn.noteCacheTokens(bareModel, st.promptTokens, int64(st.cacheHit), int64(st.cacheMiss))
- 		}
--		// 成本账本（非流式）：从聚合响应的 usage 取 credit 与 token 总数。
--		if hasCredit {
--			st.credit, st.hasCredit = credit, true
--			h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, total)
-+		if r.Context().Err() != nil {
-+			st.status = 499
-+			st.outcome = reqlog.OutcomeInterrupted
-+			return
- 		}
-+		writeJSON(w, http.StatusOK, resp)
-+		st.status = http.StatusOK
-+		st.outcome = reqlog.OutcomeSuccess
- 		return
+ 	cancel()
++	select {
++	case <-done:
++	case <-time.After(10 * time.Second):
++		t.Fatal("Run 未在取消后退出")
++	}
+ 	if n := f.checkinCalls.Load(); n == 0 {
+ 		t.Fatal("启动补跑未触发签到（今天的时点已过，应补一轮）")
  	}
- 	// 末端错误透传（error-passthrough）：上游返回的错误原样透传，不再规范化成固定文案。
-diff --git a/internal/server/local_aggregate_error_test.go b/internal/server/local_aggregate_error_test.go
-new file mode 100644
-index 0000000..9051df2
---- /dev/null
-+++ b/internal/server/local_aggregate_error_test.go
-@@ -0,0 +1,270 @@
-+package server
-+
-+import (
-+	"context"
-+	"encoding/json"
-+	"errors"
-+	"fmt"
-+	"io"
-+	"net/http"
-+	"net/http/httptest"
-+	"strings"
-+	"testing"
-+	"testing/synctest"
-+	"time"
-+
-+	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
-+	"github.com/misakano7545/workbuddy2api-panel/internal/reqlog"
-+	"github.com/misakano7545/workbuddy2api-panel/internal/usage"
-+)
-+
-+type localFailedStream struct {
-+	io.ReadCloser
-+	cancel context.CancelFunc
-+}
-+
-+func TestLocalRescueExecutionAccounting(t *testing.T) {
-+	for _, outcome := range []string{"success", "429", "503", "transport"} {
-+		t.Run(outcome, func(t *testing.T) {
-+			synctest.Test(t, func(t *testing.T) {
-+				calls := 0
-+				up := newFakeUpstream(t, func(string) (int, string, bool) {
-+					if calls == 1 {
-+						return 200, strings.Replace(testSeg1Starved, `"total_tokens":210`, `"total_tokens":210,"credit":0.5,"prompt_cache_hit_tokens":4`, 1), true
-+					}
-+					if outcome == "success" {
-+						return 200, `data: {"choices":[{"delta":{"content":"rescued"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10,"credit":0.25,"prompt_cache_hit_tokens":5}}` + "\n\ndata: [DONE]\n\n", true
-+					}
-+					status := 429
-+					if outcome == "503" {
-+						status = 503
-+					}
-+					return status, `{"error":{"message":"synthetic rescue refusal"}}`, false
-+				})
-+				base := up.HTTP.Transport
-+				up.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-+					calls++
-+					time.Sleep(time.Duration(calls) * time.Second)
-+					if calls == 2 && outcome == "transport" {
-+						return nil, errors.New("synthetic connection reset")
-+					}
-+					return base.RoundTrip(r)
-+				})
-+				p := testPoolWith(&auth.Auth{UID: "test-one", AccessToken: "test-only", ExpiresAt: 9999999999})
-+				log, recorded := reqlog.New(reqlog.Config{}), usage.New("")
-+				h := NewHandler(Config{Pool: p, Upstream: up, RequestLog: log, Usage: recorded})
-+				rec := httptest.NewRecorder()
-+				h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"deepseek-v4.1-flash","max_tokens":200,"messages":[{"role":"user","content":"synthetic"}]}`)))
-+				if calls != 2 || rec.Code != 200 {
-+					t.Fatalf("calls=%d status=%d body=%s", calls, rec.Code, rec.Body)
-+				}
-+				wantErrors, wantTokens, wantHit, wantMiss := int64(1), int64(200), int64(4), int64(6)
-+				wantCredit := 0.5
-+				if outcome == "success" {
-+					wantErrors, wantTokens, wantHit, wantMiss, wantCredit = 0, 203, 9, 8, 0.75
-+					if !strings.Contains(rec.Body.String(), `"content":"rescued"`) || !strings.Contains(rec.Body.String(), `"completion_tokens":3`) {
-+						t.Fatalf("rescue response changed: %s", rec.Body)
-+					}
-+				} else if !strings.Contains(rec.Body.String(), `"finish_reason":"length"`) || !strings.Contains(rec.Body.String(), `"completion_tokens":200`) {
-+					t.Fatalf("original truncation lost: %s", rec.Body)
-+				}
-+				totals, entry := recorded.Snapshot(24, nil).Totals, log.Snapshot().Recent[0]
-+				if totals.Requests != 2 || totals.Errors != wantErrors || totals.CompletionTok != wantTokens || totals.Credits != wantCredit || totals.AvgLatencyMs != 1500 || totals.CacheHitTok != wantHit || totals.CacheMissTok != wantMiss {
-+					t.Errorf("wrong per-execution accounting: %+v", totals)
-+				}
-+				if entry.Attempts != 2 || !entry.OK || !entry.HasCredit || entry.Credit != wantCredit || entry.CompletionTokens != wantTokens || entry.CacheHitTokens != wantHit || entry.CacheMissTokens != wantMiss {
-+					t.Errorf("history lost billed usage: %+v", entry)
-+				}
-+			})
-+		})
-+	}
-+}
-+
-+func TestLocalSuccessfulUsagePresence(t *testing.T) {
-+	for _, stream := range []bool{false, true} {
-+		for _, fields := range []string{"", `,"usage":null`, `,"usage":{"prompt_tokens":0,"completion_tokens":0}`, `,"usage":{"prompt_tokens":7,"completion_tokens":3}`} {
-+			t.Run(fmt.Sprintf("stream=%t/%s", stream, fields), func(t *testing.T) {
-+				payload := `data: {"choices":[{"delta":{"content":"complete"},"finish_reason":"stop"}]` + fields + "}\n\ndata: [DONE]\n\n"
-+				up := newFakeUpstream(t, func(string) (int, string, bool) { return 200, payload, true })
-+				p := testPoolWith(&auth.Auth{UID: "test-one", AccessToken: "test-only", ExpiresAt: 9999999999})
-+				log, recorded := reqlog.New(reqlog.Config{}), usage.New("")
-+				h := NewHandler(Config{Pool: p, Upstream: up, RequestLog: log, Usage: recorded})
-+				rec := httptest.NewRecorder()
-+				h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":"deepseek-v4.1-flash","stream":%t,"messages":[{"role":"user","content":"synthetic"}]}`, stream))))
-+				entry, totals := log.Snapshot().Recent[0], recorded.Snapshot(24, nil).Totals
-+				if rec.Code != 200 || !entry.OK || entry.Outcome != reqlog.OutcomeSuccess || !strings.Contains(rec.Body.String(), "complete") {
-+					t.Fatalf("wrong completion: %d %+v %s", rec.Code, entry, rec.Body)
-+				}
-+				wantTokens := int64(0)
-+				if strings.Contains(fields, `"completion_tokens":3`) {
-+					wantTokens = 3
-+				}
-+				if totals.Requests != 1 || totals.Errors != 0 || totals.CompletionTok != wantTokens || totals.CreditSamples != 0 || entry.HasCredit {
-+					t.Fatalf("execution outcome confused with usage: %+v history=%+v", totals, entry)
-+				}
-+				if fields == "" || strings.Contains(fields, "null") {
-+					if strings.Contains(rec.Body.String(), `"completion_tokens"`) || strings.Contains(rec.Body.String(), `"credit"`) {
-+						t.Fatalf("invented usage: %s", rec.Body)
-+					}
-+				}
-+			})
-+		}
-+	}
-+}
-+
-+func (b *localFailedStream) Read(p []byte) (int, error) {
-+	n, err := b.ReadCloser.Read(p)
-+	if err == io.EOF {
-+		if b.cancel != nil {
-+			b.cancel()
-+		}
-+		return n, io.ErrUnexpectedEOF
-+	}
-+	return n, err
-+}
-+
-+func TestLocalAggregateReadFailureAccounting(t *testing.T) {
-+	for _, rescue := range []bool{false, true} {
-+		for _, canceled := range []bool{false, true} {
-+			t.Run(fmt.Sprintf("rescue=%t/canceled=%t", rescue, canceled), func(t *testing.T) {
-+				synctest.Test(t, func(t *testing.T) {
-+					ctx, cancel := context.WithCancel(t.Context())
-+					defer cancel()
-+					calls := 0
-+					up := newFakeUpstream(t, func(string) (int, string, bool) {
-+						calls++
-+						time.Sleep(time.Duration(calls) * time.Second)
-+						if rescue && calls == 1 {
-+							return 200, strings.Replace(testSeg1Starved, `"total_tokens":210`, `"total_tokens":210,"credit":0.5`, 1), true
-+						}
-+						return 200, strings.Split(localErrorSSE, "data: {\"code\"")[0], true
-+					})
-+					base := up.HTTP.Transport
-+					up.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-+						resp, err := base.RoundTrip(r)
-+						if !rescue || calls == 2 {
-+							body := &localFailedStream{ReadCloser: resp.Body}
-+							if canceled {
-+								body.cancel = cancel
-+							}
-+							resp.Body = body
-+						}
-+						return resp, err
-+					})
-+					p := testPoolWith(&auth.Auth{UID: "test-one", AccessToken: "test-only", ExpiresAt: 9999999999})
-+					log, recorded := reqlog.New(reqlog.Config{}), usage.New("")
-+					h := NewHandler(Config{Pool: p, Upstream: up, RequestLog: log, Usage: recorded})
-+					rec := httptest.NewRecorder()
-+					h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"deepseek-v4.1-flash","max_tokens":200,"messages":[{"role":"user","content":"synthetic"}]}`)).WithContext(ctx))
-+					wantCalls, wantTokens, wantLatency := 1, int64(3), float64(1000)
-+					wantCredit := 0.25
-+					if rescue {
-+						wantCalls, wantTokens, wantLatency = 2, 203, 1500
-+						wantCredit = 0.75
-+					}
-+					if calls != wantCalls {
-+						t.Fatalf("attempts=%d want=%d", calls, wantCalls)
-+					}
-+					totals := recorded.Snapshot(24, nil).Totals
-+					if totals.Requests != int64(wantCalls) || totals.Errors != 1 || totals.CompletionTok != wantTokens || totals.Credits != wantCredit || totals.AvgLatencyMs != wantLatency {
-+						t.Fatalf("lost or duplicated partial usage: %+v", totals)
-+					}
-+					e := log.Snapshot().Recent[0]
-+					if e.Attempts != wantCalls || !e.HasCredit || e.Credit != wantCredit {
-+						t.Errorf("missing history usage: %+v", e)
-+					}
-+					if canceled {
-+						if e.OK || e.Outcome != reqlog.OutcomeInterrupted || rec.Body.Len() != 0 {
-+							t.Fatalf("cancellation wrote a response: history=%+v body=%s", e, rec.Body)
-+						}
-+					} else if rescue {
-+						if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"finish_reason":"length"`) || !strings.Contains(rec.Body.String(), `"completion_tokens":200`) {
-+							t.Fatalf("rescue transport failure changed original truncated reply: %d %s", rec.Code, rec.Body)
-+						}
-+					} else if rec.Code != 502 || !strings.Contains(rec.Body.String(), "unexpected EOF") || e.OK || e.CompletionTokens != 3 {
-+						t.Fatalf("source failure lost: %d %s %+v", rec.Code, rec.Body, e)
-+					}
-+				})
-+			})
-+		}
-+	}
-+}
-+
-+const localErrorSSE = `data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10,"credit":0.25}}` + "\n\n" +
-+	`data: {"code":11140,"msg":"synthetic failure","requestId":"test-request"}` + "\n\ndata: [DONE]\n\n"
-+
-+func TestLocalAggregateFailureReachesHTTPAndHistory(t *testing.T) {
-+	for _, rescue := range []bool{false, true} {
-+		t.Run(map[bool]string{false: "direct", true: "starved-rescue"}[rescue], func(t *testing.T) {
-+			synctest.Test(t, func(t *testing.T) {
-+				calls := 0
-+				up := newFakeUpstream(t, func(string) (int, string, bool) {
-+					calls++
-+					time.Sleep(time.Duration(calls) * time.Second)
-+					if rescue && calls == 1 {
-+						return 200, strings.Replace(testSeg1Starved, `"total_tokens":210`, `"total_tokens":210,"credit":0.5`, 1), true
-+					}
-+					return 200, localErrorSSE, true
-+				})
-+				p := testPoolWith(&auth.Auth{UID: "test-one", AccessToken: "test-only", ExpiresAt: 9999999999})
-+				log := reqlog.New(reqlog.Config{})
-+				recorded := usage.New("")
-+				h := NewHandler(Config{Pool: p, Upstream: up, RequestLog: log, Usage: recorded})
-+				rec := httptest.NewRecorder()
-+				h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"deepseek-v4.1-flash","max_tokens":200,"messages":[{"role":"user","content":"synthetic"}]}`)))
-+				if rec.Code != 502 {
-+					t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
-+				}
-+				var body map[string]any
-+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-+					t.Fatal(err)
-+				}
-+				if body["error"] == nil || body["choices"] != nil || !strings.Contains(rec.Body.String(), "test-request") {
-+					t.Fatalf("lost source error: %s", rec.Body)
-+				}
-+				u, _ := body["usage"].(map[string]any)
-+				if u["completion_tokens"] != float64(3) {
-+					t.Fatalf("lost partial usage: %#v", body)
-+				}
-+				want, wantCredit := 1, 0.25
-+				if rescue {
-+					want = 2
-+					wantCredit = 0.75
-+				}
-+				if calls != want {
-+					t.Fatalf("calls=%d want=%d", calls, want)
-+				}
-+				snap := log.Snapshot()
-+				if len(snap.Recent) != 1 {
-+					t.Fatalf("history rows=%d", len(snap.Recent))
-+				}
-+				e := snap.Recent[0]
-+				if e.OK || e.Outcome == reqlog.OutcomeSuccess || e.Status != 502 || e.CompletionTokens != 3 || e.Attempts != want || !e.HasCredit || e.Credit != wantCredit {
-+					t.Fatalf("bad failure history: %#v", e)
-+				}
-+				totals := recorded.Snapshot(24, nil).Totals
-+				wantTokens, wantLatency := int64(3), float64(1000)
-+				if rescue {
-+					wantTokens, wantLatency = 203, 1500
-+				}
-+				if totals.Requests != int64(want) || totals.Errors != 1 || totals.CompletionTok != wantTokens || totals.Credits != wantCredit {
-+					t.Errorf("partial failure accounting: %#v", totals)
-+				}
-+				if totals.AvgLatencyMs != wantLatency {
-+					t.Errorf("attempt latency=%v want=%v", totals.AvgLatencyMs, wantLatency)
-+				}
-+			})
-+		})
-+	}
-+}
-+
-+func TestLocalSearchProbeReturnsExplicitFailureWithoutRetry(t *testing.T) {
-+	calls := 0
-+	up := newFakeUpstream(t, func(string) (int, string, bool) { calls++; return 200, localErrorSSE, true })
-+	p := testPoolWith(&auth.Auth{UID: "test-one", AccessToken: "test-only", ExpiresAt: 9999999999}, &auth.Auth{UID: "test-two", AccessToken: "test-only-two", ExpiresAt: 9999999999})
-+	h := NewHandler(Config{Pool: p, Upstream: up})
-+	obj, err := h.probeOnce(context.Background(), "cn", "deepseek-v4.1-flash", []byte(`{"model":"deepseek-v4.1-flash","messages":[]}`))
-+	if err == nil || calls != 1 || obj["error"] == nil {
-+		t.Fatalf("probe hid or retried explicit failure: calls=%d obj=%#v err=%v", calls, obj, err)
-+	}
-+}
-diff --git a/internal/server/searchtool.go b/internal/server/searchtool.go
-index 89775a8..6b1a470 100644
---- a/internal/server/searchtool.go
-+++ b/internal/server/searchtool.go
-@@ -321,6 +321,9 @@ func (h *Handler) probeOnce(ctx context.Context, realm, model string, body []byt
- 		obj, aerr := upstream.Aggregate(rc)
- 		_ = rc.Close()
- 		if aerr != nil {
-+			if obj["error"] != nil {
-+				return obj, aerr
-+			}
- 			lastErr = aerr
- 			continue
- 		}
-diff --git a/internal/updater/integration_test.go b/internal/updater/integration_test.go
-index c3c7705..c332bd6 100644
---- a/internal/updater/integration_test.go
-+++ b/internal/updater/integration_test.go
-@@ -172,7 +172,7 @@ func TestInstallReplacesRestartsAndRecovers(t *testing.T) {
- 			}
++	srv.Close()
+ }
  
- 			// 夹具进程：调 Install 排好 helper 后退出（helper 等它退出才替换文件）。
--			cmd := exec.Command(executable, "-test.run=^TestInstallFixtureProcess$", "-test.timeout=40s")
-+			cmd := exec.Command(target, "-test.run=^TestInstallFixtureProcess$", "-test.timeout=40s")
- 			cmd.Dir = dir
- 			cmd.Env = append(os.Environ(),
- 				"WB2API_UPDATE_FIXTURE="+dir,
-diff --git a/internal/updater/local_managed_status.go b/internal/updater/local_managed_status.go
-new file mode 100644
-index 0000000..96adecf
---- /dev/null
-+++ b/internal/updater/local_managed_status.go
-@@ -0,0 +1,133 @@
-+package updater
-+
-+import (
-+	"encoding/hex"
-+	"encoding/json"
-+	"fmt"
-+	"io"
-+	"os"
-+	"path/filepath"
-+	"runtime"
-+	"strings"
-+	"time"
-+)
-+
-+type ManagedDeployment struct {
-+	SourceSHA string `json:"source_sha"`
-+	PatchSHA  string `json:"patch_sha256"`
-+	BinarySHA string `json:"binary_sha256"`
-+}
-+
-+type ManagedCheck struct {
-+	CheckedAt       string `json:"checked_at"`
-+	UpdatedAt       string `json:"updated_at"`
-+	Stage           string `json:"stage"`
-+	Result          string `json:"result"`
-+	TargetSourceSHA string `json:"target_source_sha"`
-+	TargetPatchSHA  string `json:"target_patch_sha256"`
-+	ExitCode        int    `json:"exit_code"`
-+	RollbackFailed  bool   `json:"rollback_failed"`
-+}
-+
-+// Installed is the last committed deployment, independently of the latest check.
-+type ManagedStatus struct {
-+	Installed *ManagedDeployment `json:"installed,omitempty"`
-+	Check     *ManagedCheck      `json:"check,omitempty"`
-+	Stale     bool               `json:"stale"`
-+	Error     string             `json:"error,omitempty"`
-+}
-+
-+func managedStateDir() string {
-+	if dir := os.Getenv("WB2A_STATE_DIR"); dir != "" {
-+		return dir
+ func TestNextFire(t *testing.T) {
+@@ -839,15 +854,32 @@ func TestPausedStillTravels(t *testing.T) {
+ 	}
+ }
+ 
+-// TestMissedSlotsIsHostTimezoneIndependent 把 time.Local 换成 UTC 再跑一遍启动补跑
++// TestMissedSlotsIsHostTimezoneIndependent 把时区换成 UTC 再跑一遍启动补跑
+ // 断言：排程的小时数按 CST 解释，CI runner 在 UTC，用宿主时钟取「上一小时」时
+ // UTC 16:00 之后那个时点在 CST 还是未来，补跑不触发（binaries #317 实测）。
+ // 钉住「取当前时刻必须走 cst.Now()」。
++//
++// 它不能靠改全局 time.Local 来验证：time.Local 是进程级指针，任何并发运行的
++// 其他用例（本包跑起来有数百个 goroutine）都可能读到半个赋值，-race 会把它
++// 报成与被测代码无关的数据竞争。子进程用 TZ=UTC 起同一用例，进程内不再写
++// 这个全局。
+ func TestMissedSlotsIsHostTimezoneIndependent(t *testing.T) {
+-	old := time.Local
+-	time.Local = time.UTC
+-	defer func() { time.Local = old }()
+-	TestRunCatchesUpMissedSlots(t)
++	if os.Getenv("WB2A_TZ_UTC_CHILD") == "1" {
++		if name, _ := time.Now().Zone(); name != "UTC" {
++			t.Fatalf("子进程时区是 %q，TZ=UTC 没生效", name)
++		}
++		TestRunCatchesUpMissedSlots(t)
++		return
 +	}
-+	if runtime.GOOS == "linux" && processSupervised() {
-+		return "/var/lib/workbuddy-updater"
++	cmd := exec.Command(os.Args[0], "-test.run=^TestMissedSlotsIsHostTimezoneIndependent$", "-test.timeout=120s")
++	cmd.Env = append(os.Environ(), "TZ=UTC", "WB2A_TZ_UTC_CHILD=1")
++	out, err := cmd.CombinedOutput()
++	if err != nil {
++		t.Fatalf("TZ=UTC 子进程失败: %v\n%s", err, out)
 +	}
-+	return ""
++	if strings.Contains(string(out), "FAIL") {
++		t.Fatalf("TZ=UTC 子进程有失败用例:\n%s", out)
++	}
+ }
+ 
+ // TestBalanceRefreshTieringAndManualBypass 后台轮次按分档挑号：最近服务过流量的
+diff --git a/internal/server/models_stale_test.go b/internal/server/models_stale_test.go
+index 4520d0f..8eb4ffa 100644
+--- a/internal/server/models_stale_test.go
++++ b/internal/server/models_stale_test.go
+@@ -1,6 +1,7 @@
+ package server
+ 
+ import (
++	"sync/atomic"
+ 	"testing"
+ 	"time"
+ 
+@@ -24,9 +25,12 @@ func TestFetchDynamicModelsFallsBackToStaleSnapshot(t *testing.T) {
+ 		dynamicModelsCache.Unlock()
+ 	}()
+ 
+-	var calls int
++	// FetchModels runs the enterprise and v3 lookups concurrently, so the
++	// callback below is invoked from two goroutines: a plain int here is a
++	// data race in the test, not in the code under test (-race fails).
++	var calls atomic.Int64
+ 	up := newFakeUpstream(t, func(string) (int, string, bool) {
+-		calls++
++		calls.Add(1)
+ 		return 500, `{"code":0,"msg":"boom"}`, false
+ 	})
+ 	h := NewHandler(Config{Pool: testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999}), Upstream: up})
+@@ -35,7 +39,7 @@ func TestFetchDynamicModelsFallsBackToStaleSnapshot(t *testing.T) {
+ 	if len(got) != 1 || got[0].ID != "stale-cn-model" {
+ 		t.Fatalf("失败应回退上次成功快照，got=%v", got)
+ 	}
+-	if calls == 0 {
++	if calls.Load() == 0 {
+ 		t.Fatal("TTL 已过应真去拉一次上游")
+ 	}
+ 	if len(h.fetchDynamicModels()) != 1 {
+diff --git a/internal/upstream/connpool.go b/internal/upstream/connpool.go
+index bfcb6f6..fa123dd 100644
+--- a/internal/upstream/connpool.go
++++ b/internal/upstream/connpool.go
+@@ -248,6 +248,41 @@ func (c *Client) clientFor(base *http.Client, a *auth.Auth) *http.Client {
+ 	return &cp
+ }
+ 
++// ApplyBase 把基座的 Proxy 函数与拨号闭包重新落到已存在的派生池上。
++//
++// 派生池是 Clone 出来的，各自持有一份 Transport 字段的拷贝。SetDNSDialer 用
++// SetBase 重建全部派生池；但只改 Proxy（本机 Resin 中继）时不能走那条路——它
++// 会把所有账号已建好的连接全关掉，而代理本身可以热生效。调用方须在装配期、
++// 任何请求之前调用。
++func (p *credPools) ApplyBase() {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if p.base == nil {
++		return
++	}
++	for _, e := range p.entries {
++		e.tr.Proxy = p.base.Proxy
++		e.tr.DialContext = p.base.DialContext
++		e.tr.DialTLSContext = p.base.DialTLSContext
++	}
 +}
 +
-+func readManagedStatus() *ManagedStatus {
-+	dir := managedStateDir()
-+	if dir == "" {
++// ApplyBase 是 Client 侧入口（见 credPools.ApplyBase）。
++func (c *Client) ApplyBase() {
++	if c.connPools != nil {
++		c.connPools.ApplyBase()
++	}
++}
++
++// DerivedTransport 返回某账号实际使用的 Transport（派生池首次取用时 Clone，
++// 所以要先取一次才能断言装配期对基座的改动确实落到了派生池上）。
++func (c *Client) DerivedTransport(a *auth.Auth) *http.Transport {
++	if c.connPools == nil {
 +		return nil
 +	}
-+	st := &ManagedStatus{}
-+	if !filepath.IsAbs(dir) {
-+		st.Error = "invalid_directory"
-+		return st
-+	}
-+	manifest, err := managedFile(filepath.Join(dir, "current.manifest"))
-+	if err == nil {
-+		values := make(map[string]string)
-+		for _, line := range strings.Split(strings.TrimSpace(string(manifest)), "\n") {
-+			key, value, _ := strings.Cut(line, "=")
-+			values[key] = value
-+		}
-+		if validManagedHash(values["source_sha"], 40) && validManagedHash(values["patch_sha256"], 64) && validManagedHash(values["binary_sha256"], 64) {
-+			st.Installed = &ManagedDeployment{values["source_sha"], values["patch_sha256"], values["binary_sha256"]}
-+		}
-+	}
-+	if st.Installed == nil {
-+		st.Error = "manifest_unavailable"
-+	}
-+	data, err := managedFile(filepath.Join(dir, "last-check.json"))
-+	var check ManagedCheck
-+	if err != nil || json.Unmarshal(data, &check) != nil || !validManagedCheck(check) {
-+		st.Error = "check_unavailable"
-+		return st
-+	}
-+	st.Check = &check
-+	updated, _ := time.Parse(time.RFC3339, check.UpdatedAt)
-+	st.Stale = time.Since(updated) > 2*time.Hour
-+	return st
++	return c.connPools.transport(credKey(a))
 +}
 +
-+func managedFile(path string) ([]byte, error) {
-+	f, err := os.Open(path)
-+	if err != nil {
-+		return nil, err
-+	}
-+	defer f.Close()
-+	data, err := io.ReadAll(io.LimitReader(f, 16385))
-+	if err == nil && len(data) > 16384 {
-+		err = fmt.Errorf("managed status exceeds size limit")
-+	}
-+	return data, err
-+}
-+
-+func validManagedHash(value string, length int) bool {
-+	_, err := hex.DecodeString(value)
-+	return len(value) == length && err == nil
-+}
-+
-+func validManagedCheck(c ManagedCheck) bool {
-+	if _, err := time.Parse(time.RFC3339, c.CheckedAt); err != nil {
-+		return false
-+	}
-+	if _, err := time.Parse(time.RFC3339, c.UpdatedAt); err != nil {
-+		return false
-+	}
-+	if c.ExitCode < 0 || c.ExitCode > 255 {
-+		return false
-+	}
-+	switch c.Result {
-+	case "running", "succeeded":
-+		if c.ExitCode != 0 {
-+			return false
-+		}
-+	case "failed":
-+		if c.ExitCode == 0 {
-+			return false
-+		}
-+	default:
-+		return false
-+	}
-+	switch c.Stage {
-+	case "prepare", "fetch", "checkout", "patch", "vet", "test", "build", "health", "activate", "commit", "cleanup":
-+	default:
-+		return false
-+	}
-+	return (c.TargetSourceSHA == "" || validManagedHash(c.TargetSourceSHA, 40)) &&
-+		(c.TargetPatchSHA == "" || validManagedHash(c.TargetPatchSHA, 64))
-+}
-diff --git a/internal/updater/local_managed_status_test.go b/internal/updater/local_managed_status_test.go
-new file mode 100644
-index 0000000..f47829b
---- /dev/null
-+++ b/internal/updater/local_managed_status_test.go
-@@ -0,0 +1,80 @@
-+package updater
-+
-+import (
-+	"encoding/json"
-+	"os"
-+	"path/filepath"
-+	"strings"
-+	"testing"
-+	"time"
-+)
-+
-+func TestLocalManagedStatus(t *testing.T) {
-+	dir := t.TempDir()
-+	t.Setenv("WB2A_STATE_DIR", dir)
-+	m := New("dev", "", "", Settings{})
-+	read := func() map[string]any {
-+		b, err := json.Marshal(m.Status())
-+		if err != nil {
-+			t.Fatal(err)
-+		}
-+		var st map[string]any
-+		if err := json.Unmarshal(b, &st); err != nil {
-+			t.Fatal(err)
-+		}
-+		managed, ok := st["managed"].(map[string]any)
-+		if !ok {
-+			t.Fatal("configured managed status is missing")
-+		}
-+		if st["can_install"] != false {
-+			t.Fatal("managed installation must remain external")
-+		}
-+		return managed
-+	}
-+	write := func(name, text string) {
-+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
-+			t.Fatal(err)
-+		}
-+	}
-+	missing := read()
-+	if missing["installed"] != nil || missing["check"] != nil || missing["error"] == "" {
-+		t.Fatalf("missing is not current: %+v", missing)
-+	}
-+	sha, patch, binary := strings.Repeat("a", 40), strings.Repeat("b", 64), strings.Repeat("c", 64)
-+	write("current.manifest", "source_sha="+sha+"\npatch_sha256="+patch+"\nbinary_sha256="+binary+"\n")
-+	stamp := time.Now().UTC().Format(time.RFC3339)
-+	write("last-check.json", `{"checked_at":"`+stamp+`","updated_at":"`+stamp+`","stage":"patch","result":"failed","target_source_sha":"`+strings.Repeat("d", 40)+`","target_patch_sha256":"`+patch+`","exit_code":1,"private_error":"secret-sentinel"}`)
-+	st := read()
-+	if st["installed"].(map[string]any)["source_sha"] != sha || st["check"].(map[string]any)["stage"] != "patch" || st["stale"] != false {
-+		t.Fatalf("failed candidate must retain installed identity: %+v", st)
-+	}
-+	b, _ := json.Marshal(st)
-+	if strings.Contains(string(b), "secret-sentinel") {
-+		t.Fatal("raw diagnostics leaked")
-+	}
-+	old := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
-+	write("last-check.json", strings.ReplaceAll(string(mustJSON(t, st["check"])), stamp, old))
-+	if read()["stale"] != true {
-+		t.Fatal("old check must not advertise current state")
-+	}
-+	for _, invalid := range []string{"{}", "not-json", strings.Repeat("x", 17000), `{"result":"secret-sentinel","stage":"secret-sentinel"}`} {
-+		write("last-check.json", invalid)
-+		st = read()
-+		if st["check"] != nil || st["error"] == "" {
-+			t.Fatalf("invalid check accepted: %+v", st)
-+		}
-+	}
-+	write("current.manifest", "source_sha=secret-sentinel\n")
-+	if read()["installed"] != nil {
-+		t.Fatal("malformed manifest exposed")
-+	}
-+}
-+
-+func mustJSON(t *testing.T, v any) []byte {
-+	t.Helper()
-+	b, err := json.Marshal(v)
-+	if err != nil {
-+		t.Fatal(err)
-+	}
-+	return b
-+}
-diff --git a/internal/updater/local_supervised_test.go b/internal/updater/local_supervised_test.go
-new file mode 100644
-index 0000000..7f64f22
---- /dev/null
-+++ b/internal/updater/local_supervised_test.go
-@@ -0,0 +1,16 @@
-+//go:build linux
-+
-+package updater
-+
-+import "testing"
-+
-+func TestLocalManagedUpdateCannotInstall(t *testing.T) {
-+	t.Setenv("INVOCATION_ID", "synthetic-systemd")
-+	if !processSupervised() {
-+		t.Fatal("systemd not recognized")
-+	}
-+	m := &Manager{version: "2026.10.28.1800", executable: "/tmp/synthetic"}
-+	if m.canInstallLocked() {
-+		t.Fatal("managed install would discard local patches")
-+	}
-+}
-diff --git a/internal/updater/updater.go b/internal/updater/updater.go
-index 3ddf3c1..32c4d39 100644
---- a/internal/updater/updater.go
-+++ b/internal/updater/updater.go
-@@ -85,18 +85,19 @@ type Settings struct {
+ // CloseIdleFor 回收某账号的空闲连接（该账号失败后别牵连其他账号）。
+ func (c *Client) CloseIdleFor(a *auth.Auth) {
+ 	if c.connPools == nil {
+diff --git a/internal/upstream/headkeepalive_test.go b/internal/upstream/headkeepalive_test.go
+index 6bf3d9c..0569554 100644
+--- a/internal/upstream/headkeepalive_test.go
++++ b/internal/upstream/headkeepalive_test.go
+@@ -29,10 +29,15 @@ const hbStream = `data: {"id":"c","choices":[{"index":0,"delta":{"content":"hi"}
+ 	"data: [DONE]\n\n"
  
- // Status is safe to expose through the authenticated panel API.
- type Status struct {
--	CurrentVersion  string `json:"current_version"`
--	CurrentKnown    bool   `json:"current_known"` // Whether the current version can be compared with Releases.
--	LatestVersion   string `json:"latest_version"`
--	ReleaseURL      string `json:"release_url"`
--	ReleaseNotes    string `json:"release_notes"`
--	CheckedAt       string `json:"checked_at"`
--	LastError       string `json:"last_error"`
--	UpdateAvailable bool   `json:"update_available"`
--	CanInstall      bool   `json:"can_install"`
--	Installing      bool   `json:"installing"`
--	AutoEnabled     bool   `json:"auto_enabled"`
--	AutoTime        string `json:"auto_time"`
-+	Managed         *ManagedStatus `json:"managed,omitempty"`
-+	CurrentVersion  string         `json:"current_version"`
-+	CurrentKnown    bool           `json:"current_known"` // Whether the current version can be compared with Releases.
-+	LatestVersion   string         `json:"latest_version"`
-+	ReleaseURL      string         `json:"release_url"`
-+	ReleaseNotes    string         `json:"release_notes"`
-+	CheckedAt       string         `json:"checked_at"`
-+	LastError       string         `json:"last_error"`
-+	UpdateAvailable bool           `json:"update_available"`
-+	CanInstall      bool           `json:"can_install"`
-+	Installing      bool           `json:"installing"`
-+	AutoEnabled     bool           `json:"auto_enabled"`
-+	AutoTime        string         `json:"auto_time"`
- 	// 当前生效的下载通道（面板展示 + 排障第一眼）：direct / proxy / mirror+proxy。
- 	Channel string `json:"channel"`
- 	// ProxyHost 生效代理的主机:端口（不含凭据）；空 = 未用代理。
-@@ -307,8 +308,10 @@ func (m *Manager) applyChannelStatusLocked() {
- // Status returns a consistent snapshot for the panel.
- func (m *Manager) Status() Status {
- 	m.mu.RLock()
--	defer m.mu.RUnlock()
--	return m.status
-+	status := m.status
-+	m.mu.RUnlock()
-+	status.Managed = readManagedStatus()
-+	return status
- }
- 
- // Check fetches timestamped, non-prerelease Releases and selects the newest one.
-@@ -1140,7 +1143,7 @@ func (m *Manager) canInstallLocked() bool {
- 	return versioned &&
- 		(runtime.GOOS == "linux" || runtime.GOOS == "windows") &&
- 		(runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") &&
--		m.executable != "" && !isContainer() && !processSupervised()
-+		m.executable != "" && !isContainer() && !processSupervised() && managedStateDir() == ""
- }
- 
- func parseVersion(tag string) (parsedVersion, bool) {
-diff --git a/internal/upstream/global_models.go b/internal/upstream/global_models.go
-index d73f4f0..12d895e 100644
---- a/internal/upstream/global_models.go
-+++ b/internal/upstream/global_models.go
-@@ -260,10 +260,11 @@ func (c *Client) probeGlobalModels(a *auth.Auth) (names []string, infos []ModelI
- 			ids := make([]string, 0, len(byID))
- 			outInfos := make([]ModelInfo, 0, len(byID))
- 			if vis := pick.ordered(byID); vis != nil {
--				// 客户端 picker 口径（见 clientpick.go）：哪一族 UA 探测，就按那一族
--				// 自己下发的 agents 名单裁剪——客户端用哪族 UA 就只显示那族的菜单项。
--				// INTL 实测：目录 25 条，菜单 22 条（去掉 paidId deepseek-v4.1-flash-sg
--				// 与 hy-image-3.5 / kling-video-v3 两个媒体模型）。
-+				// Keep the callable SG route explicitly selectable without exposing other internal variants.
-+				const sg = "deepseek-v4.1-flash-sg"
-+				if _, exists := byID[sg]; exists && !pick.allows(sg) {
-+					vis = append(vis, sg)
-+				}
- 				for _, id := range vis {
- 					mi := byID[id]
- 					if nonChatModel(mi.ID, mi.MaxTokens, mi.Tags) {
-diff --git a/internal/upstream/local_aggregate_error_test.go b/internal/upstream/local_aggregate_error_test.go
+ // TestHeadKeepaliveTicksUntilFirstFrame 首帧迟到：等待期间按间隔补注释帧，首帧之后一条都不再补。
++//
++// 首帧迟到量必须远大于心跳间隔，且要覆盖任何调度延迟：先前是 60ms/10ms 加「至少
++// 2 条」，在共享 runner 上一次 goroutine 调度抖动（本地 -race 全量跑第 4 轮实测
++// 只补了 1 条）就会让 60ms 窗口里只落下一个 10ms 节拍而误红。200ms/20ms 留出
++// 10 个节拍、只要求 2 条，断言的语义不变。
+ func TestHeadKeepaliveTicksUntilFirstFrame(t *testing.T) {
+ 	rec := httptest.NewRecorder()
+-	r := &delayedReader{r: strings.NewReader(hbStream), delay: 60 * time.Millisecond}
+-	if err := StreamHint(rec, r, nil, WithHeadKeepalive(10*time.Millisecond)); err != nil {
++	r := &delayedReader{r: strings.NewReader(hbStream), delay: 200 * time.Millisecond}
++	if err := StreamHint(rec, r, nil, WithHeadKeepalive(20*time.Millisecond)); err != nil {
+ 		t.Fatalf("StreamHint: %v", err)
+ 	}
+ 	body := rec.Body.String()
+diff --git a/internal/upstream/local_effort_ladder_test.go b/internal/upstream/local_effort_ladder_test.go
 new file mode 100644
-index 0000000..135a29f
+index 0000000..d7cbe18
 --- /dev/null
-+++ b/internal/upstream/local_aggregate_error_test.go
-@@ -0,0 +1,151 @@
-+package upstream
-+
-+import (
-+	"context"
-+	"encoding/json"
-+	"errors"
-+	"fmt"
-+	"io"
-+	"strings"
-+	"testing"
-+)
-+
-+type localReadFailure struct{ err error }
-+
-+func (r localReadFailure) Read([]byte) (int, error) { return 0, r.err }
-+
-+func TestLocalAggregateReadFailureKeepsUsage(t *testing.T) {
-+	for _, failure := range []error{io.ErrUnexpectedEOF, context.Canceled, context.DeadlineExceeded} {
-+		for _, fields := range []string{"", `,"usage":null`, `,"usage":{"prompt_tokens":0,"completion_tokens":0,"credit":0}`, `,"usage":{"prompt_tokens":7,"completion_tokens":3,"credit":0.25,"prompt_tokens_details":{"cached_tokens":5},"completion_tokens_details":{"reasoning_tokens":2}}`} {
-+			t.Run(failure.Error()+fields, func(t *testing.T) {
-+				frame := `data: {"choices":[{"delta":{"content":"partial"}}]` + fields + "}\n\n"
-+				resp, err := Aggregate(io.MultiReader(strings.NewReader(frame), localReadFailure{failure}))
-+				if !errors.Is(err, failure) || resp["choices"] != nil || resp["error"] != nil {
-+					t.Fatalf("read failure became a completion or explicit source frame: %#v %v", resp, err)
-+				}
-+				u, _ := resp["usage"].(map[string]any)
-+				if fields == "" || strings.Contains(fields, "null") {
-+					if u != nil {
-+						t.Fatalf("invented usage: %#v", u)
-+					}
-+					return
-+				}
-+				input, output, credit := float64(7), float64(3), 0.25
-+				if strings.Contains(fields, `"prompt_tokens":0`) {
-+					input, output, credit = 0, 0, 0
-+				}
-+				if u["prompt_tokens"] != input || u["completion_tokens"] != output || u["total_tokens"] != input+output || u["credit"] != credit {
-+					t.Fatalf("observed usage lost: %#v", u)
-+				}
-+				if input > 0 {
-+					details, _ := u["completion_tokens_details"].(map[string]any)
-+					if details["reasoning_tokens"] != float64(2) || u["prompt_cache_hit_tokens"] != float64(5) {
-+						t.Fatalf("reasoning/cache usage lost: %#v", u)
-+					}
-+				}
-+			})
-+		}
-+	}
-+}
-+
-+func TestLocalAggregateExplicitError(t *testing.T) {
-+	for _, failure := range []string{
-+		`{"error":{"code":6004,"message":"synthetic failure","requestId":"test-request"}}`,
-+		`{"code":11140,"msg":"synthetic failure","requestId":"test-request"}`,
-+	} {
-+		for _, partial := range []bool{false, true} {
-+			for _, done := range []bool{false, true} {
-+				for _, separator := range []string{"data: ", "data:"} {
-+					t.Run(fmt.Sprintf("%s/partial=%t/done=%t/space=%t", failure, partial, done, separator == "data: "), func(t *testing.T) {
-+						prefix, suffix := "", ""
-+						if partial {
-+							prefix = `data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":7,"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}}` + "\n\n"
-+						}
-+						if done {
-+							suffix = "data: [DONE]\n\n"
-+						}
-+						resp, err := Aggregate(strings.NewReader(prefix + separator + failure + "\r\n\r\n" + suffix))
-+						if err == nil {
-+							t.Fatalf("explicit error became success: %#v", resp)
-+						}
-+						if resp["error"] == nil || resp["choices"] != nil {
-+							t.Fatalf("not an error response: %#v", resp)
-+						}
-+						raw, _ := json.Marshal(resp["error"])
-+						if !strings.Contains(string(raw), "synthetic failure") || !strings.Contains(string(raw), "test-request") {
-+							t.Fatalf("lost error details: %s", raw)
-+						}
-+						if partial {
-+							u, _ := resp["usage"].(map[string]any)
-+							if u["completion_tokens"] != float64(3) || u["total_tokens"] != float64(10) {
-+								t.Fatalf("lost partial usage: %#v", u)
-+							}
-+							if d, _ := u["completion_tokens_details"].(map[string]any); d["reasoning_tokens"] != float64(2) {
-+								t.Fatalf("lost reasoning usage: %#v", u)
-+							}
-+						} else if resp["usage"] != nil {
-+							t.Fatalf("invented usage: %#v", resp)
-+						}
-+					})
-+				}
-+			}
-+		}
-+	}
-+}
-+
-+func TestLocalAggregateErrorShapedContentIsNotFailure(t *testing.T) {
-+	raw := `data: {"code":11140,"error":null,"choices":[{"delta":{"content":"request illegal 11140"},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":0}}` + "\n\ndata: [DONE]\n\n"
-+	resp, err := Aggregate(strings.NewReader(raw))
-+	if err != nil || resp["error"] != nil {
-+		t.Fatalf("ordinary content rejected: %#v %v", resp, err)
-+	}
-+	u := resp["usage"].(map[string]any)
-+	if u["completion_tokens"] != float64(0) {
-+		t.Fatal("explicit zero usage lost")
-+	}
-+}
-+
-+func TestLocalAggregatePartialErrorUsage(t *testing.T) {
-+	for _, tokens := range []string{"", `,"completion_tokens":0`} {
-+		raw := `data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10,"completion_tokens_details":{"reasoning_tokens":2}}}` + "\n\n" +
-+			`data: {"error":{"message":"failed"},"usage":{"credit":0.25,"completion_tokens_details":{"accepted_prediction_tokens":1}` + tokens + `}}` + "\n\n"
-+		resp, err := Aggregate(strings.NewReader(raw))
-+		if err == nil {
-+			t.Fatal("explicit failure became success")
-+		}
-+		u, _ := resp["usage"].(map[string]any)
-+		want := float64(3)
-+		if tokens != "" {
-+			want = 0
-+		}
-+		if u["prompt_tokens"] != float64(7) || u["completion_tokens"] != want || u["total_tokens"] != 7+want || u["credit"] != 0.25 {
-+			t.Errorf("partial error usage lost: %#v", u)
-+		}
-+		d, _ := u["completion_tokens_details"].(map[string]any)
-+		if d["reasoning_tokens"] != float64(2) || d["accepted_prediction_tokens"] != float64(1) {
-+			t.Errorf("partial details lost: %#v", d)
-+		}
-+	}
-+}
-+
-+func TestLocalAggregateLatestCacheObservation(t *testing.T) {
-+	for _, cached := range []float64{0, 5} {
-+		raw := `data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":2,"audio_tokens":1}}}` + "\n\n" +
-+			fmt.Sprintf(`data: {"error":{"message":"failed"},"usage":{"prompt_cache_hit_tokens":%v}}`, cached) + "\n\n"
-+		resp, err := Aggregate(strings.NewReader(raw))
-+		if err == nil {
-+			t.Fatal("expected failure")
-+		}
-+		u := resp["usage"].(map[string]any)
-+		if u["prompt_cache_hit_tokens"] != cached {
-+			t.Errorf("latest cache lost: %#v", u)
-+		}
-+		d := u["prompt_tokens_details"].(map[string]any)
-+		if d["audio_tokens"] != float64(1) {
-+			t.Errorf("unrelated details lost: %#v", d)
-+		}
-+		if v, ok := d["cached_tokens"]; ok && v != cached {
-+			t.Errorf("stale cache details: %#v", d)
-+		}
-+	}
-+}
-diff --git a/internal/upstream/local_global_catalog_test.go b/internal/upstream/local_global_catalog_test.go
-new file mode 100644
-index 0000000..f95c87a
---- /dev/null
-+++ b/internal/upstream/local_global_catalog_test.go
-@@ -0,0 +1,87 @@
-+package upstream
-+
-+import (
-+	"encoding/json"
-+	"net/http"
-+	"net/http/httptest"
-+	"reflect"
-+	"strings"
-+	"testing"
-+
-+	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
-+)
-+
-+func TestLocalGlobalDeepSeekSGCatalog(t *testing.T) {
-+	prev := auth.GlobalEnabled()
-+	auth.SetGlobalEnabled(true)
-+	t.Cleanup(func() { auth.SetGlobalEnabled(prev) })
-+	const sg = "deepseek-v4.1-flash-sg"
-+	for _, tc := range []struct {
-+		name                             string
-+		present, visible, media, cliOnly bool
-+		wantSG                           bool
-+	}{
-+		{name: "paid variant", present: true, wantSG: true},
-+		{name: "already visible", present: true, visible: true, wantSG: true},
-+		{name: "missing"},
-+		{name: "not a chat model", present: true, media: true},
-+		{name: "desktop authority", present: true, cliOnly: true},
-+	} {
-+		t.Run(tc.name, func(t *testing.T) {
-+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-+				if !strings.HasSuffix(r.URL.Path, "/v3/config") {
-+					w.WriteHeader(500)
-+					return
-+				}
-+				models := []map[string]any{
-+					{"id": "deepseek-v4.1-flash", "maxOutputTokens": 8192},
-+					{"id": "hy3-x", "maxOutputTokens": 8192},
-+					{"id": "deepseek-v4.1-flash-1017", "maxOutputTokens": 8192},
-+					{"id": "deepseek-v4.1-flash-1017-sg", "maxOutputTokens": 8192},
-+				}
-+				if tc.present && (!tc.cliOnly || !repeatedBrand(r.Header.Get("User-Agent"))) {
-+					entry := map[string]any{"id": sg, "name": "DeepSeek SG", "credits": "x0.50", "maxInputTokens": 131072, "maxOutputTokens": 8192, "reasoning": map[string]any{"supportedEfforts": []string{"low", "high", "max"}, "defaultEffort": "max"}}
-+					if tc.media {
-+						entry["tags"] = []string{"text-to-image"}
-+					}
-+					models = append(models, entry)
-+				}
-+				menu := []string{"deepseek-v4.1-flash", "hy3-x"}
-+				lines := []map[string]string{{"freeId": "hy3", "paidId": "hy3-x"}}
-+				if tc.visible {
-+					menu = append(menu, sg)
-+				} else {
-+					lines = append(lines, map[string]string{"freeId": "deepseek-v4.1-flash", "paidId": sg})
-+				}
-+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
-+					"models": models, "agents": []map[string]any{{"name": "cli", "tags": []string{"default"}, "models": menu}},
-+					"productFeaturesConfig": map[string]any{"ModelRateLimitCap": map[string]any{"lines": lines}},
-+				}})
-+			}))
-+			defer srv.Close()
-+			c := New()
-+			c.HTTP, c.ChatBaseGlobal, c.GlobalEnabled = srv.Client(), srv.URL, true
-+			a := &auth.Auth{UID: "g1", AccessToken: "synthetic", Domain: "www.workbuddy.ai"}
-+			want := []string{"deepseek-v4.1-flash"}
-+			if tc.wantSG {
-+				want = append(want, sg)
-+			}
-+			if got := c.FetchGlobalModels(a); !reflect.DeepEqual(got, want) {
-+				t.Fatalf("models=%v want=%v", got, want)
-+			}
-+			infos := c.FetchGlobalModelInfos(a)
-+			if len(infos) != len(want) {
-+				t.Fatalf("infos=%v", infos)
-+			}
-+			if tc.wantSG {
-+				mi := infos[1]
-+				if mi.ID != sg || mi.Name != "DeepSeek SG" || mi.Credits != "x0.50" || mi.ContextWindow != 131072 || mi.MaxTokens != 8192 || mi.DefaultEffort != "max" || !reflect.DeepEqual(mi.Efforts, []string{"low", "high", "max"}) {
-+					t.Fatalf("SG metadata changed: %+v", mi)
-+				}
-+				if rate := c.ModelRate("global", sg); rate != "0.5" {
-+					t.Fatalf("cached SG rate=%q", rate)
-+				}
-+			}
-+		})
-+	}
-+}
-diff --git a/internal/upstream/local_max_test.go b/internal/upstream/local_max_test.go
-new file mode 100644
-index 0000000..d1d743f
---- /dev/null
-+++ b/internal/upstream/local_max_test.go
-@@ -0,0 +1,65 @@
++++ b/internal/upstream/local_effort_ladder_test.go
+@@ -0,0 +1,68 @@
 +package upstream
 +
 +import (
@@ -1508,7 +537,10 @@ index 0000000..d1d743f
 +	"testing"
 +)
 +
-+func TestLocalDeepSeekMaxFallback(t *testing.T) {
++// TestLocalEffortLadderFallback pins the effort ladder this deployment relies
++// on: DeepSeek takes max everywhere, GLM and Kimi keep their published ladders,
++// and a remote ladder stays authoritative.
++func TestLocalEffortLadderFallback(t *testing.T) {
 +	for _, tc := range []struct {
 +		name, realm, model string
 +		remote             []string
@@ -1534,7 +566,7 @@ index 0000000..d1d743f
 +				if err != nil {
 +					t.Fatal(err)
 +				}
-+				out, requested, effective := c.prepareBody(in, tc.realm, "", "", "")
++				out, requested, effective := c.prepareBody(in, tc.realm, "", "", "", "")
 +				var body map[string]any
 +				if err := json.Unmarshal(out, &body); err != nil {
 +					t.Fatal(err)
@@ -1559,376 +591,9 @@ index 0000000..d1d743f
 +		{`{"model":"global:deepseek-v4.1-flash","reasoning_effort":"medium"}`, "high"},
 +		{`{"model":"global:deepseek-v4.1-flash","reasoning_effort":"off"}`, ""},
 +	} {
-+		_, _, effective := (&Client{}).prepareBody([]byte(tc.input), "global", "", "", "")
++		_, _, effective := (&Client{}).prepareBody([]byte(tc.input), "global", "", "", "", "")
 +		if effective != tc.want {
 +			t.Errorf("input=%s effective=%q want=%q", tc.input, effective, tc.want)
 +		}
 +	}
 +}
-diff --git a/internal/upstream/local_webagent_test.go b/internal/upstream/local_webagent_test.go
-new file mode 100644
-index 0000000..cc67499
---- /dev/null
-+++ b/internal/upstream/local_webagent_test.go
-@@ -0,0 +1,81 @@
-+package upstream
-+
-+import (
-+	"context"
-+	"errors"
-+	"io"
-+	"net/http"
-+	"strings"
-+	"sync"
-+	"testing"
-+)
-+
-+// Release a final buffered event on Close so returning before the reader joins
-+// deterministically loses the counters, even without the race detector.
-+type localWebTurnBody struct {
-+	closed chan struct{}
-+	once   sync.Once
-+	reader *strings.Reader
-+}
-+
-+func (b *localWebTurnBody) Read(p []byte) (int, error) {
-+	<-b.closed
-+	return b.reader.Read(p)
-+}
-+
-+func (b *localWebTurnBody) Close() error {
-+	b.once.Do(func() { close(b.closed) })
-+	return nil
-+}
-+
-+func TestLocalWebAgentTurnJoinsReader(t *testing.T) {
-+	for _, tc := range []struct {
-+		name, status, failMethod, wantError string
-+		cancel                              bool
-+	}{
-+		{name: "completed", status: "completed"},
-+		{name: "failed", status: "failed", wantError: "status=failed"},
-+		{name: "initialize", failMethod: "initialize", wantError: "acp initialize"},
-+		{name: "load", failMethod: "session/load", wantError: "acp session/load"},
-+		{name: "prompt", failMethod: "session/prompt", wantError: "acp session/prompt"},
-+		{name: "set-model nonfatal", status: "completed", failMethod: "session/set_model"},
-+		{name: "canceled", status: "working", cancel: true, wantError: "context canceled"},
-+	} {
-+		t.Run(tc.name, func(t *testing.T) {
-+			ctx, cancel := context.WithCancel(context.Background())
-+			defer cancel()
-+			body := &localWebTurnBody{closed: make(chan struct{}), reader: strings.NewReader(
-+				"data: {\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\"}}}\n\n" +
-+					"data: {\"method\":\"session/endTurn\"}\n\n")}
-+			c := &Client{ChatBaseCN: "https://web.test"}
-+			c.HTTP = &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
-+				if r.URL.Path == "/acp" && r.Method == http.MethodGet {
-+					return &http.Response{StatusCode: 200, Header: http.Header{"Acp-Connection-Id": {"test"}}, Body: body}, nil
-+				}
-+				status, reply := 200, `{"data":{"status":"`+tc.status+`"}}`
-+				if r.Method == http.MethodPost {
-+					payload, err := io.ReadAll(r.Body)
-+					if err != nil {
-+						return nil, err
-+					}
-+					if tc.failMethod != "" && strings.Contains(string(payload), `"method":"`+tc.failMethod+`"`) {
-+						status = 500
-+					}
-+				} else if tc.cancel {
-+					cancel()
-+				}
-+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(reply))}, nil
-+			})}
-+			res, err := c.RunWebAgentTurn(ctx, webTestAuth(), "c1", WebSession{Link: "https://web.test/acp", Token: "test"}, "", "")
-+			if (err != nil) != (tc.wantError != "") || (err != nil && !strings.Contains(err.Error(), tc.wantError)) {
-+				t.Fatalf("err=%v, want %q", err, tc.wantError)
-+			}
-+			if tc.cancel && !errors.Is(err, context.Canceled) {
-+				t.Fatalf("lost cancellation: %v", err)
-+			}
-+			if res.Events != 2 || res.Chunks != 1 || res.Conversation != "c1" || res.SetModelFailed != (tc.failMethod == "session/set_model") {
-+				t.Fatalf("unstable or incomplete result after stream close: %+v", res)
-+			}
-+		})
-+	}
-+}
-diff --git a/internal/upstream/resin_proxy.go b/internal/upstream/resin_proxy.go
-new file mode 100644
-index 0000000..1ec7650
---- /dev/null
-+++ b/internal/upstream/resin_proxy.go
-@@ -0,0 +1,58 @@
-+package upstream
-+
-+import (
-+	"errors"
-+	"net/http"
-+	"net/url"
-+	"strings"
-+)
-+
-+type ResinProxy struct {
-+	URL, Token, Platform string
-+}
-+
-+// Configure transports before serving; invalid configuration must not bypass Resin.
-+func (c *Client) SetResinProxy(p ResinProxy) error {
-+	fn, err := p.proxyFunc()
-+	if err != nil || fn == nil {
-+		return err
-+	}
-+	for _, cl := range []*http.Client{c.HTTP, c.ChatHTTP} {
-+		if cl != nil {
-+			if _, ok := cl.Transport.(*http.Transport); !ok {
-+				return errors.New("resin requires an HTTP transport")
-+			}
-+		}
-+	}
-+	for _, cl := range []*http.Client{c.HTTP, c.ChatHTTP} {
-+		if cl != nil {
-+			cl.Transport.(*http.Transport).Proxy = fn
-+		}
-+	}
-+	return nil
-+}
-+
-+func (r ResinProxy) proxyFunc() (func(*http.Request) (*url.URL, error), error) {
-+	if r.URL == "" {
-+		return nil, nil
-+	}
-+	base, err := url.Parse(r.URL)
-+	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") {
-+		return nil, errors.New("resin.url must be an absolute HTTP(S) URL")
-+	}
-+	platform := r.Platform
-+	if platform == "" {
-+		platform = "Default"
-+	}
-+	return func(req *http.Request) (*url.URL, error) {
-+		u := *base
-+		// UID survives access-token refresh and keeps each account on its own exit.
-+		account := strings.TrimSpace(req.Header.Get("X-User-Id"))
-+		if account != "" {
-+			u.User = url.UserPassword(platform+"."+account, r.Token)
-+		} else if r.Token != "" {
-+			u.User = url.UserPassword(platform, r.Token)
-+		}
-+		return &u, nil
-+	}, nil
-+}
-diff --git a/internal/upstream/resin_proxy_test.go b/internal/upstream/resin_proxy_test.go
-new file mode 100644
-index 0000000..2df88a8
---- /dev/null
-+++ b/internal/upstream/resin_proxy_test.go
-@@ -0,0 +1,42 @@
-+package upstream
-+
-+import (
-+	"net/http"
-+	"testing"
-+)
-+
-+func TestResinProxy(t *testing.T) {
-+	c := New()
-+	if err := c.SetResinProxy(ResinProxy{URL: "http://127.0.0.1:12260", Token: "synthetic", Platform: "pool"}); err != nil {
-+		t.Fatal(err)
-+	}
-+	for _, cl := range []*http.Client{c.HTTP, c.ChatHTTP} {
-+		for _, tc := range []struct{ uid, token, want string }{
-+			{"a", "old", "pool.a"}, {"a", "refreshed", "pool.a"}, {"b", "other", "pool.b"}, {"", "", "pool"},
-+		} {
-+			r, _ := http.NewRequest("GET", "https://example.invalid/models", nil)
-+			r.Header.Set("X-User-Id", tc.uid)
-+			r.Header.Set("Authorization", tc.token)
-+			u, err := cl.Transport.(*http.Transport).Proxy(r)
-+			if err != nil {
-+				t.Fatal(err)
-+			}
-+			pw, _ := u.User.Password()
-+			if u.User.Username() != tc.want || pw != "synthetic" || u.Host != "127.0.0.1:12260" || r.URL.Host != "example.invalid" {
-+				t.Fatal("proxy identity or destination changed")
-+			}
-+		}
-+	}
-+	for _, bad := range []string{"%", "relative", "file:///tmp/proxy"} {
-+		if err := c.SetResinProxy(ResinProxy{URL: bad}); err == nil {
-+			t.Fatalf("accepted %q", bad)
-+		}
-+	}
-+	plain := New()
-+	if err := plain.SetResinProxy(ResinProxy{}); err != nil {
-+		t.Fatal(err)
-+	}
-+	if plain.HTTP.Transport.(*http.Transport).Proxy != nil {
-+		t.Fatal("empty config enabled proxy")
-+	}
-+}
-diff --git a/internal/upstream/sse.go b/internal/upstream/sse.go
-index 008d384..36b0a2f 100644
---- a/internal/upstream/sse.go
-+++ b/internal/upstream/sse.go
-@@ -63,6 +63,7 @@ const TruncationFinishReason = "length"
- // Aggregate 读取完整 SSE 流，聚合 delta.content 为单个 OpenAI chat.completion 响应。
- // 分片/半行由 bufio.Reader.ReadString 处理；遇到 "data: [DONE]" 结束。
- // tool_calls 以流式 delta 到达（按 index 合并：首片带 id/type/name，后续只带 arguments 片段）。
-+// 失败时保留已观测 usage 和非 nil error；只有明确源错误帧才带 error 信封。
- func Aggregate(r io.Reader) (map[string]any, error) {
- 	br := bufio.NewReaderSize(r, 64*1024)
- 	var (
-@@ -179,11 +180,14 @@ func Aggregate(r io.Reader) (map[string]any, error) {
- 	for {
- 		line, err := br.ReadString('\n')
- 		if err != nil && err != io.EOF {
-+			if usage != nil {
-+				return map[string]any{"usage": normalizeUsageCacheAliases(ensureUsageTotal(usage))}, err
-+			}
- 			return nil, err
- 		}
- 		line = strings.TrimRight(line, "\r\n")
--		if strings.HasPrefix(line, "data: ") {
--			payload := strings.TrimPrefix(line, "data: ")
-+		if strings.HasPrefix(line, "data:") {
-+			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
- 			if payload == "[DONE]" {
- 				// 上游显式结束：停止读取，DONE 之后的任何数据一律忽略。
- 				sawDone = true
-@@ -216,7 +220,19 @@ func Aggregate(r io.Reader) (map[string]any, error) {
- 						created = v
- 					}
- 					if u, ok := chunk["usage"].(map[string]any); ok {
--						usage = u
-+						usage = mergeAggregateUsage(usage, u)
-+					}
-+					if code, msg, failed := StreamErrorFrame(chunk); failed {
-+						payload = streamErrorPayload(code, msg, payload)
-+						if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-+							return nil, err
-+						}
-+					}
-+					if chunk["error"] != nil {
-+						if usage != nil {
-+							chunk["usage"] = normalizeUsageCacheAliases(ensureUsageTotal(usage))
-+						}
-+						return chunk, &Error{Kind: FrameKind(payload), Msg: payload}
- 					}
- 					if ch, ok := chunk["choices"].([]any); ok {
- 						for _, ci := range ch {
-diff --git a/internal/upstream/usage.go b/internal/upstream/usage.go
-index 3b20a1f..b6d980d 100644
---- a/internal/upstream/usage.go
-+++ b/internal/upstream/usage.go
-@@ -1,5 +1,47 @@
- package upstream
- 
-+// Aggregate usage frames are cumulative observations, not additive deltas.
-+func mergeAggregateUsage(previous, current map[string]any) map[string]any {
-+	out := cloneUsageMap(previous)
-+	if _, total := current["total_tokens"]; !total {
-+		_, prompt := current["prompt_tokens"]
-+		_, completion := current["completion_tokens"]
-+		if prompt || completion {
-+			delete(out, "total_tokens")
-+		}
-+	}
-+	for _, path := range usageCachePaths {
-+		fields := current
-+		if path.section != "" {
-+			fields, _ = current[path.section].(map[string]any)
-+		}
-+		if value, ok := fields[path.key].(float64); ok && value >= 0 {
-+			// Alias priority applies within a frame, never over a newer observation.
-+			for _, oldPath := range usageCachePaths {
-+				if oldPath.section == "" {
-+					delete(out, oldPath.key)
-+				} else if _, exists := out[oldPath.section]; exists {
-+					details := cloneUsageDetails(out, oldPath.section)
-+					delete(details, oldPath.key)
-+					out[oldPath.section] = details
-+				}
-+			}
-+			break
-+		}
-+	}
-+	for key, value := range current {
-+		if details, ok := value.(map[string]any); ok {
-+			merged := cloneUsageDetails(out, key)
-+			for detailKey, detailValue := range details {
-+				merged[detailKey] = detailValue
-+			}
-+			value = merged
-+		}
-+		out[key] = value
-+	}
-+	return out
-+}
-+
- // normalizeUsageCacheAliases keeps cache-hit aliases consistent before the
- // response leaves the gateway. Some WorkBuddy responses carry the real hit in
- // prompt_tokens_details.cached_tokens while also emitting
-@@ -31,19 +73,19 @@ func normalizeUsageCacheAliases(usage map[string]any) map[string]any {
- 	return out
- }
- 
--func bestUsageCacheHitTokens(usage map[string]any) (float64, bool) {
--	paths := []struct {
--		section string
--		key     string
--	}{
--		{"prompt_tokens_details", "cached_tokens"},
--		{"", "prompt_cache_hit_tokens"},
--		{"", "cache_read_input_tokens"},
--		{"", "cached_tokens"},
--		{"input_tokens_details", "cached_tokens"},
--	}
-+var usageCachePaths = []struct {
-+	section string
-+	key     string
-+}{
-+	{"prompt_tokens_details", "cached_tokens"},
-+	{"", "prompt_cache_hit_tokens"},
-+	{"", "cache_read_input_tokens"},
-+	{"", "cached_tokens"},
-+	{"input_tokens_details", "cached_tokens"},
-+}
- 
--	for _, path := range paths {
-+func bestUsageCacheHitTokens(usage map[string]any) (float64, bool) {
-+	for _, path := range usageCachePaths {
- 		var value any
- 		if path.section == "" {
- 			value = usage[path.key]
-diff --git a/internal/upstream/webagent.go b/internal/upstream/webagent.go
-index 25d2928..ed1e8e9 100644
---- a/internal/upstream/webagent.go
-+++ b/internal/upstream/webagent.go
-@@ -65,6 +65,10 @@ const (
- 	webPollInterval = 3 * time.Second
- 	// webTurnTimeout 单轮从建会话到 completed 的总预算。
- 	webTurnTimeout = 120 * time.Second
-+	// webJoinGrace 收尾时先给 SSE 读协程一个自然读尽的窗口。完成状态来自状态
-+	// 端点而不是流结束，所以流通常还开着：直接关流会截掉尚未读出的帧（计数归零），
-+	// 而一直等又会让停在 Read 上的协程永远不返回。半秒相对 3 秒轮询可忽略。
-+	webJoinGrace = 500 * time.Millisecond
- 	// webSessionWait 等沙箱 link/token 就绪的上限：刚建会话时会话状态可能还是
- 	// CREATING，/session 偶尔先回空 link，重试几次比直接判失败更接近真实时序。
- 	webSessionWait = 15 * time.Second
-@@ -433,7 +437,17 @@ func (c *Client) RunWebAgentTurn(ctx context.Context, a *auth.Auth, id string, s
- 	}()
- 
- 	finish := func(result WebTurnResult, err error) (WebTurnResult, error) {
--		<-done
-+		// Join the reader before publishing its counters. Waiting alone is not
-+		// enough: the stream is usually still open when the turn ends, and a
-+		// reader parked in Read only returns once the body is closed - so give
-+		// it a short window to drain naturally (which keeps the counts complete
-+		// for a stream that does end), then close and join.
-+		select {
-+		case <-done:
-+		case <-time.After(webJoinGrace):
-+			stream.Body.Close()
-+			<-done
-+		}
- 		result.Events, result.Chunks = events, chunks
- 		return result, err
- 	}

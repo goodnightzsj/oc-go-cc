@@ -190,8 +190,28 @@ vm.runInContext(` + "`" + `
   const hours = AnalyticsModule.fillTrend([{date:'2026-11-01T23:00:00Z',requests:7}]);
   assert.equal(hours.length, 24, 'UTC hours must not repeat/skip with local DST');
   assert.equal(hours[23].requests, 7);
+  assert.equal(AnalyticsModule.partialHour, '', 'a past range has no in-progress hour');
+  // A range ending today is cut at the hour in progress: the raw end
+  // resolves to tomorrow's midnight, but future hours have no data to draw.
+  // Before this, a 7-day "today" range padded the rest of today with zeros
+  // and labelled the last tick with an hour that had not happened yet.
+  const today = utcDateInputValue(new Date());
+  const weekStart = new Date(today + 'T00:00:00Z');
+  weekStart.setUTCDate(weekStart.getUTCDate() - 6);
+  document.getElementById('analytics-start').value = utcDateInputValue(weekStart);
+  document.getElementById('analytics-end').value = today;
+  const live = AnalyticsModule.fillTrend([]);
+  const nowHour = new Date();
+  nowHour.setUTCMinutes(0, 0, 0);
+  const elapsed = (nowHour - weekStart) / 3600000 + 1;
+  assert.equal(live.length, elapsed, 'hourly fill must stop at the hour in progress');
+  assert.equal(live.at(-1).date, nowHour.toISOString().slice(0, 13) + ':00:00Z');
+  assert.equal(AnalyticsModule.partialHour, nowHour.toISOString(), 'the in-progress hour must be named');
   AnalyticsModule.granularity = 'day';
+  document.getElementById('analytics-start').value = '2026-11-01';
+  document.getElementById('analytics-end').value = '2026-11-01';
   assert.equal(AnalyticsModule.fillTrend([{date:'2026-11-01',requests:4}])[0].requests, 4);
+  assert.equal(AnalyticsModule.partialHour, '', 'a day fill must clear the partial-hour note');
   for (const invalid of ['', '2026-99-01', '2026-02-30', '2026-01-00']) {
     document.getElementById('analytics-start-display').value = invalid;
     document.getElementById('analytics-end-display').value = '2026-11-01';

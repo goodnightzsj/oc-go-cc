@@ -317,6 +317,7 @@ const TRANSLATIONS = {
     'analytics.day': 'Day',
     'analytics.hours': 'Hours',
     'analytics.days': 'Days',
+    'analytics.partialHour': 'latest {time} is in progress',
     'analytics.freshInput': 'Fresh input',
     'analytics.generatedOutput': 'Generated output',
     'analytics.reusedInput': 'Reused input',
@@ -1089,6 +1090,7 @@ const TRANSLATIONS = {
     'analytics.day': '天',
     'analytics.hours': '小时',
     'analytics.days': '天',
+    'analytics.partialHour': '最新 {time} 尚未结束',
     'analytics.freshInput': '未命中缓存的输入',
     'analytics.generatedOutput': '模型生成输出',
     'analytics.reusedInput': '已复用输入',
@@ -8098,6 +8100,10 @@ const AnalyticsModule = {
   query: '',
   breakdownMetric: 'tokens',
   granularity: 'day',
+  // Set by fillTrend when the hourly series ends at the hour in progress.
+  // Cleared by a day-granularity fill so the period caption cannot carry a
+  // stale partial-hour note into another view.
+  partialHour: '',
   currentView: null,
   currentTrend: [],
   seriesVisibility: {},
@@ -8703,15 +8709,34 @@ const AnalyticsModule = {
     if (this.granularity === 'hour') {
       const cursor = new Date(startValue);
       const end = new Date(endValue);
-      while (cursor < end) {
+      // An inclusive end date ("today") resolves to tomorrow's midnight, so
+      // the raw range is 168 hours for 7 days even though only today's
+      // elapsed hours exist. Padding the rest of today would draw a flat
+      // zero tail and label the last tick with an hour that has not happened
+      // yet; a bucket only exists once its hour has begun. Explicit past
+      // ranges are unaffected because their end is already in the past.
+      const now = new Date();
+      now.setUTCMinutes(0, 0, 0);
+      const partial = end > now;
+      // The loop runs while the cursor is strictly before the exclusive end:
+      // 00:00 to 24:00 is 24 buckets (00:00..23:00). An end that resolves past
+      // now is cut to the hour in progress, and that hour is included because
+      // it has begun - so the exclusive bound is the next hour's start.
+      const last = partial ? new Date(now.getTime() + 3600000) : end;
+      while (cursor < last) {
         const key = cursor.toISOString().slice(0, 13) + ':00:00Z';
         rows.push(byKey.get(key) || blank(key));
         cursor.setUTCHours(cursor.getUTCHours() + 1);
       }
+      // The newest bucket is the hour in progress, not a complete hour, so
+      // its value is a partial count. The caption names it instead of
+      // letting the period table's last row read as a finished total.
+      this.partialHour = partial ? now.toISOString() : '';
       return rows;
     }
     const cursor = new Date(startValue);
     const end = new Date(endValue);
+    this.partialHour = '';
     while (cursor < end) {
       const key = utcDateInputValue(cursor);
       rows.push(byKey.get(key) || blank(key));
@@ -8952,7 +8977,7 @@ const AnalyticsModule = {
       const unitKey = this.granularity === 'hour'
         ? (one ? 'analytics.hour' : 'analytics.hours')
         : (one ? 'analytics.day' : 'analytics.days');
-      count.textContent = `${points.length} ${t(unitKey)}`;
+      count.textContent = `${points.length} ${t(unitKey)}${this.granularity === 'hour' && this.partialHour ? ` · ${t('analytics.partialHour').replace('{time}', this.trendLabel(this.partialHour))}` : ''}`;
     }
   },
 

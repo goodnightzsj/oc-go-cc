@@ -259,6 +259,11 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
    (Good / Fair / Poor / No data), so the column says what it means instead of
    a bare coloured circle that only a tooltip explains. */
 .perf-health { display: inline-flex; align-items: center; gap: 6px; }
+/* A live breaker that is open or recovering, beside the measured grade. The
+   Health column has no unit of its own, so the pill must not read as a grade. */
+.perf-breaker { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 16px; white-space: nowrap; }
+.perf-breaker.is-open { background: rgba(255,69,58,0.15); color: var(--ui-red); }
+.perf-breaker.is-half { background: color-mix(in srgb, var(--ui-amber) 14%, transparent); color: var(--ui-amber); }
 
 /* The theme button has three states and two drawings, so the pinned ones get a
    marker: a small dot under the icon. Following the system shows none, which

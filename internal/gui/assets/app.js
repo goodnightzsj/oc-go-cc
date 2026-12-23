@@ -2213,6 +2213,17 @@ const PerfModule = {
     }
   },
 
+  // breakerMark reads the live circuit state for this row's provider/model
+  // (the same map the platform health band shows). Only a breaker that is open
+  // or half-open is worth a mark here; a closed breaker is the silent norm and
+  // the Health grade already speaks for the measured outcomes.
+  breakerMark(row) {
+    const state = (lastCircuitBreakers || {})[configModelKey({provider: row.provider, model_id: row.model})];
+    if (state === 'open') return ` <span class="perf-breaker is-open" title="${escapeHtml(t('health.breakerOpen'))}">${escapeHtml(t('health.breakerOpen'))}</span>`;
+    if (state === 'half_open') return ` <span class="perf-breaker is-half" title="${escapeHtml(t('health.breakerHalf'))}">${escapeHtml(t('health.breakerHalf'))}</span>`;
+    return '';
+  },
+
   render() {
     const tbody = document.getElementById('perf-tbody');
     if (!tbody) return;
@@ -2256,7 +2267,7 @@ const PerfModule = {
           <td class="${this.getLatencyClass(row.p50_ms)}">${latency(row.p50_ms)}</td>
           <td class="${this.getLatencyClass(row.p90_ms)}">${latency(row.p90_ms)}</td>
           <td class="${this.getLatencyClass(row.p99_ms)}">${latency(row.p99_ms)}</td>
-          <td><span class="perf-health" title="${escapeHtml(t('perf.healthLabel'))}"><span class="success-dot success-${level.dot}" aria-hidden="true"></span>${escapeHtml(t(level.grade))}</span></td>
+          <td><span class="perf-health" title="${escapeHtml(t('perf.healthLabel'))}"><span class="success-dot success-${level.dot}" aria-hidden="true"></span>${escapeHtml(t(level.grade))}</span>${this.breakerMark(row)}</td>
         </tr>
       `;
     }).join('');
@@ -2903,7 +2914,11 @@ async function refreshServiceStatus() {
 
     // Breaker state rides on the same poll as the model counts. An older proxy
     // build omits the field, which stays distinct from an empty map.
+    const previousBreakers = JSON.stringify(lastCircuitBreakers);
     lastCircuitBreakers = d.circuit_breakers || null;
+    // The Performance table shows an open/half-open breaker beside the grade;
+    // repaint only when the map actually changed and the tab is showing.
+    if (activeTab === 'performance' && JSON.stringify(lastCircuitBreakers) !== previousBreakers) PerfModule.render();
 
     // proxy toggle sync
     const proxyToggle = document.getElementById('toggle-proxy');

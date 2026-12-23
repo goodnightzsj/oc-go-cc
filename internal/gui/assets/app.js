@@ -7339,7 +7339,7 @@ const FallbackModule = {
           <span class="handle" aria-hidden="true">⋮⋮</span>
           <span class="chain-order" aria-hidden="true">${index + 1}</span>
           <span class="model-name">${escapeHtml(displayName)}</span>
-          ${provider ? '<span class="model-meta">' + escapeHtml(provider) + '</span>' : ''}
+          ${provider ? '<span class="model-meta">' + escapeHtml(platformLabel(provider)) + '</span>' : ''}
           ${unreachable ? '<span class="model-meta chain-unreachable" title="' + escapeHtml(t('fallback.unreachableHint')) + '">' + escapeHtml(t('fallback.unreachable')) + '</span>' : ''}
           <span class="chain-actions">
             <button type="button" class="chain-move" data-direction="up" onclick="FallbackModule.moveModel(${index}, ${index - 1}, 'up')" aria-label="${label('fallback.moveUp')}" title="${label('fallback.moveUp')}" ${index === 0 ? 'disabled' : ''}>↑</button>

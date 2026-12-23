@@ -30,6 +30,8 @@ async function checks() {
   assert.ok(get('fallback-chain').innerHTML.includes('aria-label="Move shared (CommandCode) up"'),'reorder label must distinguish same-name models by provider');
   assert.ok(get('fallback-chain').innerHTML.includes('aria-label="Remove shared (OpenCode Go)"'),'remove label must identify provider');
   assert.ok(!get('fallback-chain').innerHTML.includes('role="option"'),'interactive rows must not use a listbox option role');
+  assert.ok(get('fallback-chain').innerHTML.includes('<span class="model-meta">OpenCode Go</span>'),'the row names the platform the way the picker does, not the raw provider id');
+  assert.ok(get('fallback-chain').innerHTML.includes('<span class="model-meta">CommandCode</span>'));
   FallbackModule.moveModel(1,0);
   assert.equal(FallbackModule.chains.default[0],second,'reordering must retain the complete model object');
   assert.equal(FallbackModule.chains.default[0].wire_format,'anthropic');

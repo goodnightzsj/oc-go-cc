@@ -175,3 +175,38 @@ func TestHandleListModelsIncludesPlatformPublishedModels(t *testing.T) {
 		t.Fatal("one unreachable platform dropped every other model")
 	}
 }
+
+func TestHandleListModelsHonoursAPositiveLimit(t *testing.T) {
+	cfg := &config.Config{
+		Models: map[string]config.ModelConfig{
+			"alpha": {Provider: "opencode-go", ModelID: "alpha"},
+			"beta":  {Provider: "opencode-go", ModelID: "beta"},
+			"gamma": {Provider: "opencode-go", ModelID: "gamma"},
+		},
+	}
+	handler := NewModelsHandler(router.NewModelRouter(config.NewAtomicConfig(cfg, "/tmp/test-config.json")))
+	list := func(query string) []openAIModel {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.HandleListModels(rec, httptest.NewRequest(http.MethodGet, "/v1/models"+query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		var resp openAIModelList
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Data
+	}
+	if got := len(list("?limit=2")); got != 2 {
+		t.Fatalf("limit=2 returned %d models, want 2", got)
+	}
+	if got := len(list("?limit=1000")); got != 3 {
+		t.Fatalf("limit above the roster returned %d models, want all 3", got)
+	}
+	for _, query := range []string{"", "?limit=0", "?limit=-1", "?limit=abc"} {
+		if got := len(list(query)); got != 3 {
+			t.Errorf("%q returned %d models, want the full listing", query, got)
+		}
+	}
+}

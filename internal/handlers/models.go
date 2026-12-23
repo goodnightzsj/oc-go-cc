@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/routatic/proxy/internal/config"
 	"github.com/routatic/proxy/internal/router"
@@ -60,6 +61,14 @@ func (h *ModelsHandler) HandleListModels(w http.ResponseWriter, r *http.Request)
 	slices.SortStableFunc(infos, func(a, b router.ModelInfo) int {
 		return config.CompareProviderDisplay(a.Provider, b.Provider)
 	})
+	// Claude Code's gateway discovery asks for ?limit=1000. Honour a positive
+	// limit so a client asking for fewer gets that many rather than the whole
+	// roster; a missing, zero or unparseable value keeps the full listing.
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if limit, err := strconv.Atoi(raw); err == nil && limit > 0 && limit < len(infos) {
+			infos = infos[:limit]
+		}
+	}
 	data := make([]openAIModel, 0, len(infos))
 	for _, info := range infos {
 		model := openAIModel{

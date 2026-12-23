@@ -612,8 +612,12 @@ func requestWhere(q RequestQuery) (string, []any) {
 		// only the non-streaming failure path fills it, and a history with no
 		// such failure yet is not a history that never has one. Dropping the
 		// column would make "search the error text" silently match nothing.
-		clauses = append(clauses, `(id LIKE ? OR COALESCE(request_id, '') LIKE ? OR model LIKE ? OR COALESCE(requested_model, '') LIKE ? OR COALESCE(provider, '') LIKE ? OR COALESCE(scenario, '') LIKE ? OR COALESCE(error_msg, '') LIKE ? OR response_model LIKE ? OR upstream_model LIKE ? OR upstream_channel LIKE ?)`)
-		args = append(args, term, term, term, term, term, term, term, term, term, term)
+		//
+		// key_hint is the masked credential label the row displays (last four
+		// characters), so searching it answers "which requests did this key
+		// carry" - the only handle the UI exposes for a key.
+		clauses = append(clauses, `(id LIKE ? OR COALESCE(request_id, '') LIKE ? OR model LIKE ? OR COALESCE(requested_model, '') LIKE ? OR COALESCE(provider, '') LIKE ? OR COALESCE(scenario, '') LIKE ? OR COALESCE(error_msg, '') LIKE ? OR response_model LIKE ? OR upstream_model LIKE ? OR upstream_channel LIKE ? OR COALESCE(key_hint, '') LIKE ?)`)
+		args = append(args, term, term, term, term, term, term, term, term, term, term, term)
 	}
 	for _, filter := range []struct {
 		column string

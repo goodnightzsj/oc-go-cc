@@ -362,6 +362,7 @@ const TRANSLATIONS = {
     'analytics.dailySpendSingle': 'One day in this range: {date} cost {amount}.',
     'analytics.dailySpendNote': '{n} day(s) in this range have no recorded cost; those columns are drawn empty rather than as zero.',
     'analytics.dailySpendComplete': 'Every day in this range has a recorded cost.',
+    'analytics.dailySpendToday': 'today, still accumulating',
     'analytics.platformHealthNote': 'Each model execution is counted separately: one failed attempt followed by a successful fallback is 2 attempts with 50% success. Success rate uses known outcomes. Breaker state is live.',
     'health.breakerClosed': 'Circuit closed',
     'health.breakerHalf': 'Circuit half-open',
@@ -1147,6 +1148,7 @@ const TRANSLATIONS = {
     'analytics.dailySpendSingle': '区间内只有一天：{date} 花费 {amount}。',
     'analytics.dailySpendNote': '区间内有 {n} 天没有记录到费用，这些列画成空列而不是零。',
     'analytics.dailySpendComplete': '区间内每一天都有费用记录。',
+    'analytics.dailySpendToday': '今天，仍在累计',
     'analytics.platformHealthNote': '同一下游请求的各次模型执行分别计数：一次失败后回退成功是 2 次尝试，成功率 50%。成功率按已知结果计算，断路器状态实时读取。',
     'health.breakerClosed': '电路正常',
     'health.breakerHalf': '电路半开',
@@ -8694,14 +8696,20 @@ const AnalyticsModule = {
         ? `${fmtAggregateCost({est_cost_usd: total, unknown_cost_requests: unknown, total_requests: requests})}${suffix}`
         : '';
     }
+    // The last column is today's UTC day while the window ends today; it is
+    // still accumulating, so it is marked like the hourly trend's in-progress
+    // bar rather than read as a finished day's total.
+    const todayKey = utcDateInputValue(new Date());
     bars.innerHTML = items.map((point, index) => {
       const cost = costs[index];
       const pct = max > 0 ? Math.max(cost > 0 ? 3 : 0, cost / max * 100) : 0;
       const label = String(point.date || '').slice(5);
-      return `<div class="daily-bar${cost > 0 ? '' : ' is-empty'}" title="${escapeHtml(this.trendLabel(point.date))}: ${escapeHtml(fmtAggregateCost(point))} · ${escapeHtml(costCoverageNote(point))}">
+      const today = index === items.length - 1 && String(point.date || '').slice(0, 10) === todayKey;
+      const todayNote = today ? ` · ${t('analytics.dailySpendToday')}` : '';
+      return `<div class="daily-bar${cost > 0 ? '' : ' is-empty'}${today ? ' is-today' : ''}" title="${escapeHtml(this.trendLabel(point.date))}: ${escapeHtml(fmtAggregateCost(point))} · ${escapeHtml(costCoverageNote(point))}${escapeHtml(todayNote)}">
         <span class="daily-bar-value">${cost > 0 ? escapeHtml(fmtCost(cost)) : ''}</span>
         <span class="daily-bar-fill" style="height:${pct.toFixed(1)}%"></span>
-        <span class="daily-bar-label">${escapeHtml(label)}</span>
+        <span class="daily-bar-label">${escapeHtml(label)}${today ? '*' : ''}</span>
       </div>`;
     }).join('');
     // A single recorded day has no shape to read - one bar is just a block. The

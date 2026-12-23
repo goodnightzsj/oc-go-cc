@@ -831,6 +831,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
    still draws it so the axis stays legible, and the caption states the total. */
 .daily-bars.is-sparse .daily-bar-fill { opacity: .85; }
 .daily-bar.is-empty .daily-bar-fill { background: var(--ui-surface-raised); }
+/* The day still accumulating gets a tinted label so its lower total is not
+   read as a finished day's spend. */
+.daily-bar.is-today .daily-bar-label { color: var(--ui-text); font-weight: 600; }
+.daily-bar.is-today .daily-bar-fill { outline: 1px dashed color-mix(in srgb, var(--ui-indigo) 45%, transparent); outline-offset: 1px; }
 .daily-bar-label { color: var(--ui-muted); font-size: var(--ui-number-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .workbuddy-account { grid-template-columns: minmax(0, 1fr); }
 .workbuddy-account .quota-figures { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); column-gap: 24px; }

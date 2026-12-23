@@ -8523,11 +8523,16 @@ const AnalyticsModule = {
     const totalEl = document.getElementById('daily-spend-total');
     if (totalEl) {
       const total = costs.reduce((sum, c) => sum + c, 0);
+      const requests = items.reduce((sum, p) => sum + Number(p.requests || 0), 0);
       const unknown = items.reduce((sum, p) => sum + Number(p.unknown_cost_requests || 0), 0);
       // Coverage first: a total that silently omits unknown-cost days would
-      // read as a complete bill.
+      // read as a complete bill. The aggregate needs the request count to
+      // decide "all unknown" - without it fmtAggregateCost saw 0 requests and
+      // rendered the total as a dash even when known costs existed.
       const suffix = unknown > 0 ? ` · ${costCoverageNote({unknown_cost_requests: unknown})}` : '';
-      totalEl.textContent = total > 0 || unknown > 0 ? `${fmtAggregateCost({est_cost_usd: total, unknown_cost_requests: unknown})}${suffix}` : '';
+      totalEl.textContent = total > 0 || unknown > 0
+        ? `${fmtAggregateCost({est_cost_usd: total, unknown_cost_requests: unknown, total_requests: requests})}${suffix}`
+        : '';
     }
     bars.innerHTML = items.map((point, index) => {
       const cost = costs[index];

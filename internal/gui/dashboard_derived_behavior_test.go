@@ -179,6 +179,23 @@ async function checks() {
   const multi = get('daily-spend-note').textContent;
   assert.ok(!multi.includes('4.50'), 'the single-day caption does not survive a re-render: ' + multi);
 
+  // --- the header total ---
+  // A day with an unknown-cost request still has a known subtotal; the total
+  // must not collapse to a dash because the aggregate was handed no request
+  // count (fmtAggregateCost treats unknown >= requests as all-unknown).
+  AnalyticsModule.renderDailySpend([
+    { date: '2026-09-21', cost_usd: 1, requests: 3 },
+    { date: '2026-09-22', cost_usd: 2, requests: 2, unknown_cost_requests: 1 },
+  ]);
+  const total = get('daily-spend-total').textContent;
+  assert.ok(total.startsWith('$3.00'), 'the total is the known sum, not a dash: ' + total);
+  assert.ok(total.includes(costCoverageNote({unknown_cost_requests: 1})), 'the total carries the coverage caveat: ' + total);
+  // All days unknown: the dash is right, and the caveat says why.
+  AnalyticsModule.renderDailySpend([{ date: '2026-09-22', cost_usd: 0, requests: 2, unknown_cost_requests: 2 }]);
+  assert.ok(get('daily-spend-total').textContent.startsWith('—'), 'a fully unknown window shows no total');
+  AnalyticsModule.renderDailySpend([]);
+  assert.equal(get('daily-spend-total').textContent, '', 'clearing the chart clears the total');
+
   // The detail dialog retains the whole-request average separately from the
   // primary source generation speed. 2000 output tokens over 4s is 500 tok/s.
   const tpsRow = record => {

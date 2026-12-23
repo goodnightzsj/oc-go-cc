@@ -1573,6 +1573,9 @@ function removeStorage(key) {
 }
 
 let currentLang = readStorage('routatic-proxy-lang') || 'en';
+// Bumped by toggleLanguage, not a language name, so the history poll's
+// render signature changes even if a switch is reverted within one tick.
+let langEpoch = 0;
 
 // localeTag is the formatting locale: the language this app is showing, not the
 // one the browser happens to prefer. Two sources on one page produced an English
@@ -1637,6 +1640,7 @@ function applyTranslations() {
 }
 
 function toggleLanguage() {
+  langEpoch++;
   currentLang = currentLang === 'en' ? 'zh' : 'en';
   writeStorage('routatic-proxy-lang', currentLang);
   document.documentElement.lang = currentLang;
@@ -3558,12 +3562,23 @@ async function refreshHistory() {
       const maxPage = Math.max(1, Math.ceil(historyTotal / historySize));
       if (historyPage > maxPage) historyPage = maxPage;
     }
-    renderHistory();
-    renderHistoryPager();
-    renderHistorySummary({...summary, provider: params.get('provider') || ''});
+    // The tab polls every 3s and most polls return the page already shown.
+    // Rebuilding the table then resets the reader's scroll position and drops
+    // the row/column hover state, so an identical answer only acknowledges the
+    // poll. Any other path that writes the DOM (clearHistoryView, a summary
+    // metric switch) resets the signature so the next poll always renders.
+    const summaryView = {...summary, provider: params.get('provider') || ''};
+    const signature = JSON.stringify([params.toString(), langEpoch, data, summaryView]);
+    if (signature !== lastHistoryRenderSig) {
+      lastHistoryRenderSig = signature;
+      renderHistory();
+      renderHistoryPager();
+      renderHistorySummary(summaryView);
+    }
     if (errorEl) errorEl.hidden = true;
   } catch(e) {
     if (seq !== historyLoadSeq) return;
+    lastHistoryRenderSig = '';
     if (!lastHistorySummary) clearHistoryView();
     if (errorEl) {
       errorEl.textContent = t('history.loadFail') + e.message;
@@ -3579,7 +3594,14 @@ async function refreshHistory() {
 let lastHistorySummary = null;
 let historyBreakdownMetric = 'tokens';
 
+// Signature of the last DOM write refreshHistory made, so an unchanged poll
+// response does not rebuild the table. Only an optimisation: any direct
+// re-render (renderHistorySummary from the metric switch) clears it so the
+// next poll rewrites the DOM.
+let lastHistoryRenderSig = '';
+
 function clearHistoryView(loading = false) {
+  lastHistoryRenderSig = '';
   allHistory = [];
   historyTotal = 0;
   lastHistorySummary = null;
@@ -3693,12 +3715,17 @@ function syncSegmentedState() {
 }
 syncSegmentedState();
 
+// Listeners are attached to the container's buttons, and the harness stub
+// reports none, so the handler is named: a test can also dispatch at the
+// container (detail: {prev} = button) and the switch runs the same code.
+function applyHistoryBreakdownMetric(button) {
+  historyBreakdownMetric = button.dataset.metric;
+  setSegmentedSelection(button);
+  lastHistoryRenderSig = '';
+  if (lastHistorySummary) renderHistorySummary(lastHistorySummary);
+}
 document.querySelectorAll('#history-breakdown-metric button').forEach(button => {
-  button.addEventListener('click', () => {
-    historyBreakdownMetric = button.dataset.metric;
-    setSegmentedSelection(button);
-    if (lastHistorySummary) renderHistorySummary(lastHistorySummary);
-  });
+  button.addEventListener('click', () => applyHistoryBreakdownMetric(button));
 });
 function historyGoToPage(p) {
   if (p < 1) p = 1;

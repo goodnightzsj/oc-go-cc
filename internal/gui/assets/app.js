@@ -5681,11 +5681,17 @@ function initChannelCombobox() {
   });
 }
 
+// Whether the Settings form holds edits that have not been saved. Only the
+// count function writes it, so the beforeunload guard cannot drift from what
+// the "unsaved fields" label says.
+let unsavedConfigChanges = false;
+
 function updateConfigChangeCount() {
   const label = document.getElementById('config-change-count');
   if (!label) return;
   if (!currentProxyConfig) {
     label.textContent = t('save.unloaded');
+    unsavedConfigChanges = false;
     return;
   }
   let changed = 0;
@@ -5697,9 +5703,19 @@ function updateConfigChangeCount() {
       invalid = true;
     }
   }
+  unsavedConfigChanges = changed > 0;
   label.textContent = invalid ? t('setting.invalidChanges')
     : changed ? t('setting.changeCount').replace('{n}', changed) : t('setting.noChanges');
 }
+
+// A reload or tab close discards the Settings form's unsaved edits; the
+// browser's leave confirmation is the only warning that can reach a reader
+// who is navigating away. Only armed while there is something to lose.
+window.addEventListener('beforeunload', event => {
+  if (!unsavedConfigChanges) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 
 function openProviderSettings(provider) {
   if (!PROVIDERS[provider]) return;

@@ -56,3 +56,17 @@ func TestHistoryRequestQueryRejectsInvalidCostSource(t *testing.T) {
 		t.Fatal("historyRequestQuery accepted invalid cost source")
 	}
 }
+
+func TestHistoryRequestQueryAcceptsMinTokensOnlyAsANonNegativeInteger(t *testing.T) {
+	req := httptest.NewRequest("GET", "/api/history?min_tokens=131072", nil)
+	q, err := historyRequestQuery(req, 1, 50)
+	if err != nil || q.MinTokens != 131072 {
+		t.Fatalf("min_tokens = %d err = %v, want 131072", q.MinTokens, err)
+	}
+	for _, bad := range []string{"abc", "-1", "1.5"} {
+		req := httptest.NewRequest("GET", "/api/history?min_tokens="+bad, nil)
+		if _, err := historyRequestQuery(req, 1, 50); err == nil {
+			t.Errorf("min_tokens=%s accepted", bad)
+		}
+	}
+}

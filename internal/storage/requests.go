@@ -19,6 +19,10 @@ const (
 	// Legacy imports never mark streaming. A failed stream was locally observed
 	// even when missing usage left details_known=0. Explicit new values win.
 	observedOutcome = `COALESCE(outcome_known, CASE WHEN details_known = 1 OR (streaming = 1 AND success = 0) THEN 1 ELSE 0 END) = 1`
+	// totalTokensSQL is the four-part sum the history table labels "Tokens".
+	// The column, its sort and the min_tokens filter all read this one
+	// expression so they cannot disagree about what a row's total is.
+	totalTokensSQL = `(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0))`
 )
 
 // Requests provides methods for reading and writing request records.
@@ -159,7 +163,12 @@ type RequestQuery struct {
 	CostSource         string
 	Start, End         *time.Time
 	Success, Streaming *bool
-	SortBy, SortOrder  string
+	// MinTokens keeps only rows whose four-part token total (the "Tokens"
+	// column) is at least this large; zero means no floor. Long-context
+	// triage is the reason: the handful of requests that approach a model's
+	// context window are outliers a total token count cannot see.
+	MinTokens         int64
+	SortBy, SortOrder string
 }
 
 type RequestSummary struct {
@@ -247,6 +256,7 @@ func summaryCacheKey(q RequestQuery) string {
 		strings.TrimSpace(q.Search), strings.TrimSpace(q.Model), strings.TrimSpace(q.Provider),
 		strings.TrimSpace(q.Scenario), strings.TrimSpace(q.Channel), q.CostSource,
 		timeArg(q.Start), timeArg(q.End), boolArg(q.Success), boolArg(q.Streaming),
+		strconv.FormatInt(q.MinTokens, 10),
 	}, "\x1f")
 }
 
@@ -639,6 +649,12 @@ func requestWhere(q RequestQuery) (string, []any) {
 		clauses = append(clauses, observedOutcome+" AND streaming = ?")
 		args = append(args, boolToInt(*q.Streaming))
 	}
+	if q.MinTokens > 0 {
+		// The same four-part sum the Tokens column displays and total_tokens
+		// sorts by, so the floor and the column can never disagree.
+		clauses = append(clauses, "("+totalTokensSQL+") >= ?")
+		args = append(args, q.MinTokens)
+	}
 	if len(clauses) == 0 {
 		return "", args
 	}
@@ -659,7 +675,7 @@ func requestSortColumn(field string) string {
 		// figure - made the header and the cell disagree: a row with a small
 		// prompt and a large answer displayed a big total and sorted near the
 		// bottom. The column is sorted by what it displays.
-		return "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
+		return totalTokensSQL
 	case "prompt_tokens":
 		return "COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
 	case "output_tokens":

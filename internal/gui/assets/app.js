@@ -604,6 +604,8 @@ const TRANSLATIONS = {
     'filter.allStreams': 'All request types',
     'filter.streaming': 'Streaming only',
     'filter.nonStreaming': 'Non-streaming only',
+    'filter.minTokens': 'Min tokens',
+    'filter.anyTokens': 'Any size',
     'filter.reset': 'Reset',
     'history.title': 'Request History',
     'history.searchPlaceholder': 'Search ID, model, provider, scenario, or error…',
@@ -1380,6 +1382,8 @@ const TRANSLATIONS = {
     'filter.allStreams': '全部请求类型',
     'filter.streaming': '仅流式',
     'filter.nonStreaming': '仅非流式',
+    'filter.minTokens': '最小 Token 数',
+    'filter.anyTokens': '不限大小',
     'filter.reset': '重置',
     'history.title': '请求记录',
     'history.searchPlaceholder': '搜索请求 ID、模型、供应商、场景或错误…',
@@ -2399,6 +2403,7 @@ const VIEW_CONTROLS = {
   status: ['status-filter'],
   streaming: ['streaming-filter'],
   cost: ['cost-source-filter'],
+  mintok: ['min-tokens-filter'],
   scenario: ['scenario-filter'],
   size: ['history-page-size'],
   days: ['quota-local-days'],
@@ -3356,6 +3361,7 @@ function historyQueryParams(page = historyPage, size = historySize) {
     success: document.getElementById('status-filter')?.value,
     streaming: document.getElementById('streaming-filter')?.value,
     cost_source: document.getElementById('cost-source-filter')?.value,
+    min_tokens: document.getElementById('min-tokens-filter')?.value,
     // Only sent while the control is offered. A channel survives in the URL
     // when the platform changes, and sending it then would filter another
     // platform's rows by a channel it never records - a silent empty page.
@@ -3485,13 +3491,13 @@ async function syncChannelFilter() {
 
 function historyHasFilters() {
   return ['history-search', 'history-start', 'history-end', 'model-filter', 'provider-filter',
-    'scenario-filter', 'status-filter', 'streaming-filter', 'cost-source-filter', 'channel-filter']
+    'scenario-filter', 'status-filter', 'streaming-filter', 'cost-source-filter', 'min-tokens-filter', 'channel-filter']
     .some(id => document.getElementById(id)?.value);
 }
 
 function resetHistoryFilters(refresh = true) {
   ['history-search', 'history-start', 'history-end', 'model-filter', 'provider-filter',
-    'scenario-filter', 'status-filter', 'streaming-filter', 'cost-source-filter', 'channel-filter'].forEach(id => {
+    'scenario-filter', 'status-filter', 'streaming-filter', 'cost-source-filter', 'min-tokens-filter', 'channel-filter'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
   });
@@ -3507,7 +3513,7 @@ function resetHistoryFilters(refresh = true) {
 }
 
 function syncAdvancedFilters(reveal = true) {
-  const count = ['model-filter', 'scenario-filter', 'streaming-filter', 'cost-source-filter']
+  const count = ['model-filter', 'scenario-filter', 'streaming-filter', 'cost-source-filter', 'min-tokens-filter']
     .filter(id => document.getElementById(id)?.value.trim()).length;
   document.getElementById('history-advanced-count').textContent = count ? String(count) : '';
   if (reveal && count) document.getElementById('history-advanced-filters').open = true;
@@ -5988,7 +5994,7 @@ function scheduleHistoryRefresh(event) {
 ['history-search', 'model-filter', 'scenario-filter'].forEach(id => {
   document.getElementById(id)?.addEventListener('input', scheduleHistoryRefresh);
 });
-['history-start', 'history-end', 'provider-filter', 'status-filter', 'streaming-filter', 'cost-source-filter'].forEach(id => {
+['history-start', 'history-end', 'provider-filter', 'status-filter', 'streaming-filter', 'cost-source-filter', 'min-tokens-filter'].forEach(id => {
   document.getElementById(id)?.addEventListener('change', scheduleHistoryRefresh);
 });
 // The channel options are a function of the selected platform, so the platform

@@ -686,6 +686,13 @@ func historyRequestQuery(r *http.Request, page, size int) (storage.RequestQuery,
 	if q.Start != nil && q.End != nil && !q.Start.Before(*q.End) {
 		return q, errors.New("start must be before end")
 	}
+	if raw := strings.TrimSpace(values.Get("min_tokens")); raw != "" {
+		minTokens, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || minTokens < 0 {
+			return q, errors.New("invalid min_tokens")
+		}
+		q.MinTokens = minTokens
+	}
 	return q, nil
 }
 

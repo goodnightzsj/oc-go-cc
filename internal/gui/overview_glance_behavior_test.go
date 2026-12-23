@@ -51,3 +51,41 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// When the compare=1 summary carries the server's per-minute histogram, the
+// pulse must use it rather than counting the eight-row recent feed: the feed
+// cannot see a minute with more arrivals than it holds.
+func TestOverviewPulsePrefersTheServerHistogram(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const now = Date.UTC(2026, 11, 23, 1, 30, 0);
+  Date.now = () => now;
+  const minute = 60000;
+  const minuteLabel = ms => new Date(ms).toISOString().slice(0, 16) + ':00Z';
+  // 40 arrivals in the minute in progress, 5 three minutes back; the feed
+  // holds only a handful of rows and must not be what the bars count.
+  const activity = [
+    {minute: minuteLabel(now), count: 40},
+    {minute: minuteLabel(now - 3 * minute), count: 5},
+  ];
+  const items = [
+    {id:'a', start_time:new Date(now - 20*1000).toISOString(), start_unix_ms:now - 20*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true, total_tokens:10},
+  ];
+  renderOverviewPulse(items, activity);
+  const counts = get('glance-pulse-counts').innerHTML;
+  assert.ok(counts.includes('<strong>40</strong>'), 'the last-minute figure is the histogram count, not the feed length: ' + counts);
+  assert.ok(counts.includes('<strong>45</strong>'), 'the 30-minute sum adds the histogram: ' + counts);
+  assert.ok(counts.includes(t('glance.pulsePeak').replace('{n}', '40')), 'peak comes from the histogram');
+  const svg = get('glance-pulse-plot').innerHTML;
+  assert.equal((svg.match(/<rect /g) || []).length, 30, 'still one bar per minute');
+  assert.equal((svg.match(/pulse-bar is-now/g) || []).length, 1, 'newest minute highlighted');
+  // Falling back to the feed when no histogram is present keeps the old shape.
+  renderOverviewPulse(items, null);
+  assert.ok(get('glance-pulse-counts').innerHTML.includes('<strong>1</strong>'), 'feed fallback still counts seeded rows');
+  // An empty histogram says so rather than drawing zeros as data.
+  renderOverviewPulse([], []);
+  assert.ok(get('glance-pulse-plot').innerHTML.includes(t('glance.pulseEmpty')));
+}
+`+platformBehaviorRunScript)
+}

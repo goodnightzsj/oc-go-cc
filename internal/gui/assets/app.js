@@ -3155,16 +3155,19 @@ function renderOverviewUsage(data, trend, latency) {
 // itself. It is called from both the glance read and the full render, so a
 // language switch or a slow aggregate finishing first never leaves it stale.
 function renderOverviewGlance() {
-  renderRecentRequests(lastOverviewGlance ? lastOverviewGlance.data.recent : null, false);
-  renderOverviewPulse(lastOverviewGlance ? lastOverviewGlance.data.recent : null);
+  const data = lastOverviewGlance ? lastOverviewGlance.data : null;
+  renderRecentRequests(data ? data.recent : null, false);
+  renderOverviewPulse(data ? data.recent : null, data ? data.activity : null);
 }
 
-// renderOverviewPulse buckets the recent feed's start times into one-minute
-// slots for the last PULSE_MINUTES and draws them as bars. The feed is the 8
-// newest requests, not a complete minute-by-minute series, so this is an
-// activity pulse (are requests landing right now?) and not a throughput chart;
-// the true per-minute rate is the "last-minute throughput" card above.
-function renderOverviewPulse(items) {
+// renderOverviewPulse draws one bar per minute of the last PULSE_MINUTES.
+// `activity` (the server's per-minute histogram) is authoritative when the
+// response carries it: the recent feed is only the 8 newest requests, so
+// counting it into buckets under-reports any busy minute and cannot tell a
+// quiet half hour from an empty one. Without `activity` (older response
+// shapes, or a second glance read that predates the field) the feed is
+// bucketed as before, which still answers "are requests landing right now".
+function renderOverviewPulse(items, activity) {
   const plot = document.getElementById('glance-pulse-plot');
   const counts = document.getElementById('glance-pulse-counts');
   if (!plot) return;
@@ -3173,15 +3176,34 @@ function renderOverviewPulse(items) {
   const nowMinute = Math.floor(now / minute) * minute;
   const buckets = new Array(PULSE_MINUTES).fill(0);
   let sum = 0, peak = 0, latest = null;
-  for (const item of items || []) {
-    const t = Number(item.start_unix_ms) || (item.start_time ? Date.parse(item.start_time) : NaN);
-    if (!Number.isFinite(t)) continue;
-    const slot = PULSE_MINUTES - 1 - Math.floor((nowMinute - t) / minute);
-    if (slot < 0 || slot >= PULSE_MINUTES) continue;
-    buckets[slot]++;
-    sum++;
-    if (buckets[slot] > peak) peak = buckets[slot];
-    if (latest == null || t > latest) latest = t;
+  // latestSlot names the most recent minute that had arrivals; the label is
+  // formatted from the slot itself, so both inputs (a histogram minute and a
+  // feed timestamp) land on the same minute-resolution format.
+  let latestSlot = -1;
+  if (Array.isArray(activity)) {
+    for (const entry of activity) {
+      const t = Date.parse(entry && entry.minute);
+      const n = Number(entry && entry.count) || 0;
+      if (!Number.isFinite(t) || n <= 0) continue;
+      const slot = PULSE_MINUTES - 1 - Math.floor((nowMinute - t) / minute);
+      if (slot < 0 || slot >= PULSE_MINUTES) continue;
+      buckets[slot] += n;
+      sum += n;
+      if (buckets[slot] > peak) peak = buckets[slot];
+      if (slot > latestSlot) latestSlot = slot;
+    }
+  } else {
+    for (const item of items || []) {
+      const t = Number(item.start_unix_ms) || (item.start_time ? Date.parse(item.start_time) : NaN);
+      if (!Number.isFinite(t)) continue;
+      const slot = PULSE_MINUTES - 1 - Math.floor((nowMinute - t) / minute);
+      if (slot < 0 || slot >= PULSE_MINUTES) continue;
+      buckets[slot]++;
+      sum++;
+      if (buckets[slot] > peak) peak = buckets[slot];
+      if (latest == null || t > latest) latest = t;
+      if (slot > latestSlot) latestSlot = slot;
+    }
   }
   const lastMinute = buckets[PULSE_MINUTES - 1];
   if (counts) {
@@ -3205,8 +3227,9 @@ function renderOverviewPulse(items) {
     return `<rect class="${cls}" x="${x}" y="${y}" width="${barW.toFixed(2)}" height="${h}" rx="1.5"></rect>`;
   }).join('');
   plot.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
-  const label = latest != null
-    ? t('glance.pulseTime').replace('{t}', fmtTime(new Date(latest).toISOString())).replace('{n}', fmt(lastMinute))
+  const latestMinute = latestSlot >= 0 ? nowMinute - (PULSE_MINUTES - 1 - latestSlot) * minute : null;
+  const label = latestMinute != null
+    ? t('glance.pulseTime').replace('{t}', fmtTime(new Date(latestMinute).toISOString())).replace('{n}', fmt(lastMinute))
     : t('glance.pulseNow');
   plot.setAttribute('aria-label', `${t('glance.pulseLabel')} — ${label}`);
 }

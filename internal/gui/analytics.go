@@ -187,6 +187,16 @@ func (h *AnalyticsHandler) Summary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp["previous"] = previous
+		// The overview's live pulse is a real per-minute histogram, not the
+		// eight-row recent feed counted into buckets: a minute with more
+		// arrivals than the feed holds would otherwise read as the feed's
+		// length, and a quiet half hour as empty.
+		activity, err := h.store.Activity(r.Context(), 30, provider)
+		if err != nil {
+			writeInternalError(w, "analytics activity failed", err)
+			return
+		}
+		resp["activity"] = activity
 		if recent != nil {
 			resp["recent"] = recent
 		}

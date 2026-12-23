@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -872,4 +873,93 @@ func (d *Database) storeHourly(key, revision string, points []DailyTokenPoint) {
 		d.hourlyRevision = revision
 	}
 	d.hourly[key] = points
+}
+
+// MinuteActivity is one minute of request arrivals: the UTC minute start and
+// how many requests began in it.
+type MinuteActivity struct {
+	Minute string `json:"minute"`
+	Count  int64  `json:"count"`
+}
+
+// Activity returns per-minute request counts for the trailing `minutes`
+// minutes, ending with the minute in progress. It reads start_time through the
+// existing index (a half-hour slice of one column), not the recent feed: the
+// feed is the eight newest requests, so a busy minute could show fewer
+// arrivals than it had and a quiet half hour looked the same as an empty one.
+//
+// The trailing window is snapped to the current minute so consecutive three-
+// second polls share one cached answer until a request lands.
+func (a *Analytics) Activity(ctx context.Context, minutes int, provider string) ([]MinuteActivity, error) {
+	if minutes <= 0 || minutes > 24*60 {
+		minutes = 30
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := a.db.lockAggregate(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { <-a.db.aggregateLoad }()
+
+	revision, err := a.db.historyRevision(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Truncate(time.Minute)
+	start := now.Add(-time.Duration(minutes) * time.Minute)
+	key := now.Format(time.RFC3339) + "|" + strconv.Itoa(minutes) + "|" + provider
+	if cached, ok := a.db.cachedActivity(key, revision); ok {
+		return cached, nil
+	}
+	// julianday bounds, not string comparison: start_time is stored as
+	// RFC3339Nano ("2026-12-23T16:00:00Z"), whose byte ten is "T" rather than
+	// the space in a "%Y-%m-%d %H:%M:%S" bound, so a lexical bound compares
+	// "T" against " " and the whole range matches nothing. The index cannot
+	// serve a julianday() range directly, but a half-hour slice of one table is
+	// small enough that the scan is bounded by the same 30-minute predicate.
+	rows, err := a.db.DB().QueryContext(ctx, `
+		SELECT strftime('%Y-%m-%dT%H:%M:00Z', r.start_time) AS bucket, COUNT(*)
+		FROM requests r
+		WHERE julianday(r.start_time) >= julianday(?)
+		  AND julianday(r.start_time) < julianday(?)
+		  AND (? = '' OR r.provider = ?)
+		GROUP BY bucket
+	`, start.Format(time.RFC3339Nano), now.Add(time.Minute).Format(time.RFC3339Nano), provider, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]MinuteActivity, 0, minutes)
+	for rows.Next() {
+		var item MinuteActivity
+		if err := rows.Scan(&item.Minute, &item.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	a.db.storeActivity(key, revision, out)
+	return out, nil
+}
+
+func (d *Database) cachedActivity(key, revision string) ([]MinuteActivity, bool) {
+	d.analyticsMu.Lock()
+	defer d.analyticsMu.Unlock()
+	if d.activityRevision != revision {
+		return nil, false
+	}
+	items, ok := d.activity[key]
+	return items, ok
+}
+
+func (d *Database) storeActivity(key, revision string, items []MinuteActivity) {
+	d.analyticsMu.Lock()
+	defer d.analyticsMu.Unlock()
+	if d.activityRevision != revision || len(d.activity) >= analyticsCacheLimit {
+		d.activity = make(map[string][]MinuteActivity, analyticsCacheLimit)
+		d.activityRevision = revision
+	}
+	d.activity[key] = items
 }

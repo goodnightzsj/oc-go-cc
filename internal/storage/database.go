@@ -53,6 +53,13 @@ type Database struct {
 	hourlyRevision    string
 	tokenSummaries    map[string]*TokenSummary
 	tokenSummaryRev   string
+	// activity holds the per-minute request counts behind the overview's
+	// live pulse. It is one small indexed query over the trailing half hour
+	// and has its own map for the same reason the hourly trend does: the
+	// pulse is polled on the overview while the analytics tab keeps its own
+	// snapshot warm.
+	activity         map[string][]MinuteActivity
+	activityRevision string
 
 	// latency caches the performance panel's answer, validated the same way.
 	latencyMu       sync.Mutex

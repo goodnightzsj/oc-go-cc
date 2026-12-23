@@ -86,6 +86,11 @@ async function checks() {
   // An empty histogram says so rather than drawing zeros as data.
   renderOverviewPulse([], []);
   assert.ok(get('glance-pulse-plot').innerHTML.includes(t('glance.pulseEmpty')));
+  // A histogram with counts draws even when the feed list is absent: the
+  // histogram is the authority, not the feed.
+  renderOverviewPulse(null, activity);
+  assert.ok(get('glance-pulse-plot').innerHTML.includes('<svg'), 'histogram draws without a recent feed');
+  assert.ok(get('glance-pulse-counts').innerHTML.includes('<strong>45</strong>'));
 }
 `+platformBehaviorRunScript)
 }

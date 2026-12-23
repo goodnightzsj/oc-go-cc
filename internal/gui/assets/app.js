@@ -3225,7 +3225,10 @@ function renderOverviewPulse(items, activity) {
       + `<span>${escapeHtml(t('glance.pulseSum'))} <strong>${fmt(sum)}</strong></span>`
       + (peak > 1 ? `<span>${escapeHtml(t('glance.pulsePeak').replace('{n}', fmt(peak)))}</span>` : '');
   }
-  if (!items || !items.length || !sum) {
+  // The histogram is the authority when present; the feed only matters on
+  // the fallback path. Checking `items` on the histogram path would blank a
+  // drawn pulse whenever the response carried activity without a recent list.
+  if (!sum || (!Array.isArray(activity) && (!items || !items.length))) {
     plot.innerHTML = `<div class="empty-state pulse-empty">${escapeHtml(t('glance.pulseEmpty'))}</div>`;
     plot.setAttribute('aria-label', t('glance.pulseEmpty'));
     return;

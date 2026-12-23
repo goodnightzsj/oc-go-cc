@@ -193,6 +193,9 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
 .badge-error { background: rgba(255,69,58,0.15); color: var(--ui-red); }
 .badge-unknown { background: rgba(154,163,173,.12); color: var(--ui-muted); }
 .badge-peak { background:#b45309; color:#fff; }
+/* An amber-outlined badge marks a row served by a later candidate; it reads as
+   a warning about routing rather than a status, so it is not the success green. */
+.badge-fallback { background: color-mix(in srgb, var(--ui-amber) 14%, transparent); color: var(--ui-amber); border: 1px solid color-mix(in srgb, var(--ui-amber) 38%, transparent); }
 /* The channel badge carries a machine value the reader scans down a column
    looking for a change. It is set in the interface face rather than the
    monospace one the other identifiers use: at 10px monospace a real channel

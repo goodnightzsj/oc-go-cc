@@ -423,6 +423,8 @@ const TRANSLATIONS = {
     'detail.nonStreaming': 'Non-streaming',
     'detail.attempt': 'Execution number',
     'detail.attemptHint': 'Execution order within this downstream request. Health and circuit skips do not count; key selection failures do. This is not the HTTP send count.',
+    'history.fallbackBadge': 'Fallback',
+    'history.fallbackBadgeHint': 'Served after the first candidate ({a}). Health or circuit skips do not count as an attempt.',
     'detail.candidatePosition': 'Candidate position',
     'detail.candidatePositionHint': 'Position after routing and capacity filtering, before health or circuit skips. Missing for older records.',
     'detail.inputTokens': 'Input (raw)',
@@ -1201,6 +1203,8 @@ const TRANSLATIONS = {
     'detail.nonStreaming': '非流式请求',
     'detail.attempt': '执行序号',
     'detail.attemptHint': '本次下游请求内的实际执行顺序。健康检查或熔断跳过不计，key 选择失败计入；不等于 HTTP 发送次数。',
+    'history.fallbackBadge': '降级',
+    'history.fallbackBadgeHint': '由首个候选之外的模型应答（{a}）。健康检查或熔断跳过不计入执行次数。',
     'detail.candidatePosition': '候选位置',
     'detail.candidatePositionHint': '路由和容量筛选后、健康检查或熔断跳过前的链中位置。旧记录可能未记录。',
     'detail.inputTokens': '输入（原始）',
@@ -3803,6 +3807,15 @@ function billingWindowLabel(record) {
   return pm > 1 ? t('detail.peak') + ' \u00d7' + pm : t('detail.offPeak');
 }
 
+// fallbackFacts names what sent the request past its first candidate:
+// the execution number (key-selection failures included) and, when it was
+// recorded, the chain slot the request landed on.
+function fallbackFacts(record) {
+  const parts = [`${t('detail.attempt')} ${Number(record.attempt) || 1}`];
+  if (Number(record.candidate_position) > 1) parts.push(`${t('detail.candidatePosition')} ${Number(record.candidate_position)}`);
+  return parts.join(' · ');
+}
+
 function historyDisplayModel(record) {
   return record.response_model || record.upstream_model || record.model;
 }
@@ -3865,12 +3878,21 @@ function renderHistory() {
     const channelMark = h.upstream_channel
       ? ' <span class="badge badge-channel" title="' + escapeHtml(h.upstream_channel + ' — ' + t('history.upstreamChannelHint')) + '">' + escapeHtml(h.upstream_channel) + '</span>'
       : '';
+    // A request served by a later candidate is the one thing a row that looks
+    // identical to a primary-served request hides: attempt counts key-selection
+    // failures and later candidates, candidate position is the chain slot after
+    // capacity filtering. Either above 1 means a fallback fired. Only known
+    // outcomes carry these numbers, so an unknown row cannot claim to be one.
+    const fellBack = outcomeKnown && ((Number(h.attempt) || 1) > 1 || (Number(h.candidate_position) || 1) > 1);
+    const fallbackMark = fellBack
+      ? `<span class="badge badge-fallback" title="${escapeHtml(t('history.fallbackBadgeHint').replace('{a}', fallbackFacts(h)))}">${escapeHtml(t('history.fallbackBadge'))}</span>`
+      : '';
     // Keep routing and canonical identities in details without adding row height.
     const servedModel = historyDisplayModel(h);
     return `
     <tr data-id="${escapeHtml(rowId)}" tabindex="0" aria-haspopup="dialog" data-provider="${escapeHtml(h.provider || '')}" style="cursor: pointer;">
       <td><time class="history-timestamp" datetime="${escapeHtml(h.start_time || '')}" title="${escapeHtml(h.start_time || '')}">${fmtRelativeTime(h.start_time)}<small>${fmtDate(h.start_time)}</small></time>${peakMark}</td>
-      <td><div class="history-status-stack">${outcomeKnown ? `<span class="badge ${h.success ? 'badge-success' : 'badge-error'}" title="${h.success ? t('badge.success') : t('badge.fail')}">${h.success ? t('badge.success') : t('badge.fail')}</span>` : `<span class="badge badge-unknown" title="${t('detail.unknown')}">${t('detail.unknown')}</span>`}<small class="history-stream-state">${streamLabel}</small></div></td>
+      <td><div class="history-status-stack">${outcomeKnown ? `<span class="badge ${h.success ? 'badge-success' : 'badge-error'}" title="${h.success ? t('badge.success') : t('badge.fail')}">${h.success ? t('badge.success') : t('badge.fail')}</span>` : `<span class="badge badge-unknown" title="${t('detail.unknown')}">${t('detail.unknown')}</span>`}<small class="history-stream-state">${streamLabel}</small>${fallbackMark}</div></td>
       <td><div class="history-model-cell"><strong title="${escapeHtml(servedModel)}">${escapeHtml(servedModel) || '—'}</strong><small>${escapeHtml(providerLabel(h.provider))}${channelMark}</small></div></td>
       <td>${h.reasoning_effort ? `<span class="badge badge-effort" title="${escapeHtml(t('th.effortHint'))}">${escapeHtml(h.reasoning_effort)}</span>` : '—'}</td>
       <td>${h.key_hint ? `<code class="history-key-hint" title="${escapeHtml(t('th.keyHintTooltip'))}">${escapeHtml(h.key_hint)}</code>` : '—'}</td>

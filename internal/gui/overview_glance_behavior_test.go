@@ -23,6 +23,7 @@ async function checks() {
   const svg = get('glance-pulse-plot').innerHTML;
   assert.ok(svg.includes('<svg'), 'pulse drew an svg');
   assert.equal((svg.match(/<rect /g) || []).length, 30, 'one bar per minute of the half hour');
+  assert.equal((svg.match(/<title>/g) || []).length, 30, 'each bar names its minute and count');
   // Two requests in the newest minute, one five minutes back; the 70-minute
   // row is outside the window and must not count.
   assert.equal((svg.match(/pulse-bar is-now/g) || []).length, 1, 'the newest minute is highlighted');

@@ -3258,7 +3258,11 @@ function renderOverviewPulse(items, activity) {
     const cls = n ? (i === PULSE_MINUTES - 1 ? 'pulse-bar is-now' : 'pulse-bar') : 'pulse-bar is-zero';
     const x = (i * (barW + gap)).toFixed(2);
     const y = height - h;
-    return `<rect class="${cls}" x="${x}" y="${y}" width="${barW.toFixed(2)}" height="${h}" rx="1.5"></rect>`;
+    // Native SVG title: hovering a bar names the minute and its count without
+    // a JS tooltip layer for a 64px sparkline.
+    const minuteLabel = `${String(new Date(nowMinute - (PULSE_MINUTES - 1 - i) * minute).getHours()).padStart(2, '0')}:${String(new Date(nowMinute - (PULSE_MINUTES - 1 - i) * minute).getMinutes()).padStart(2, '0')}`;
+    const barTitle = `${minuteLabel} · ${n} ${t('analytics.requests')}`;
+    return `<rect class="${cls}" x="${x}" y="${y}" width="${barW.toFixed(2)}" height="${h}" rx="1.5"><title>${escapeHtml(barTitle)}</title></rect>`;
   }).join('');
   plot.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
   const latestMinute = latestSlot >= 0 ? nowMinute - (PULSE_MINUTES - 1 - latestSlot) * minute : null;

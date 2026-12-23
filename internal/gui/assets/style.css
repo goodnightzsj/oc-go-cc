@@ -1194,6 +1194,10 @@ input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
    is not an error. Marked with the info colour so it reads as context rather
    than as something that went wrong. */
 .detail-rerouted { padding: 1px 6px; border-radius: 4px; color: var(--ui-text); background: var(--ui-surface-raised); border: 1px dashed var(--ui-line); cursor: help; }
+/* The detail dialog's drill link: the same action the History table's model
+   rows offer, reachable from one request. */
+.detail-context-link { padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--ui-indigo) 38%, transparent); border-radius: 4px; background: transparent; color: var(--ui-indigo); font: inherit; font-size: 11px; cursor: pointer; }
+.detail-context-link:hover { background: var(--ui-accent-tint); }
 .detail-outcome { flex: 0 0 auto; text-align: right; }
 .detail-cost { display: block; margin-bottom: 6px; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .detail-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }

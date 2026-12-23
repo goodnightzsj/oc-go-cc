@@ -35,3 +35,29 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The detail dialog offers the same drill the History table's model rows do:
+// one request leads to every request for that model on its platform.
+func TestHistoryDetailFiltersToTheModel(t *testing.T) {
+	runPlatformBehavior(t, navigationBehaviorDOMScript+`
+async function checks() {
+  await bootView();
+  for (const id of VIEW_CONTROLS.platform) {
+    document.getElementById(id).options = ['', ...visiblePlatforms].map(value => ({value, disabled:false}));
+  }
+  const get = id => document.getElementById(id);
+  showHistoryDetail({id:'r', request_id:'q', model:'global:deepseek-v4.1-flash', provider:'workbuddy', success:true, outcome_known:true, details_known:true, start_time:'2026-12-23T01:00:00Z', duration_ms:5});
+  const html = get('modal-body').innerHTML;
+  assert.ok(html.includes('data-filter-model="global:deepseek-v4.1-flash"'), 'the dialog links to the model filter');
+  assert.ok(html.includes('data-filter-provider="workbuddy"'), 'and its platform');
+  const link = {dataset: {filterModel: 'global:deepseek-v4.1-flash', filterProvider: 'workbuddy'}, closest: sel => sel === '[data-filter-model]' ? link : null};
+  await get('modal-body').listeners.click[0]({target: link});
+  assert.equal(activeTab, 'history');
+  assert.equal(get('model-filter').value, 'global:deepseek-v4.1-flash');
+  assert.equal(get('provider-filter').value, 'workbuddy');
+  // A record without a model shows no link.
+  showHistoryDetail({id:'r', model:'', provider:'workbuddy', outcome_known:true});
+  assert.ok(!get('modal-body').innerHTML.includes('data-filter-model='), 'no model, no link');
+}
+`+platformBehaviorRunScript)
+}

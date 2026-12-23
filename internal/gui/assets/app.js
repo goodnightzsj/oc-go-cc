@@ -426,6 +426,7 @@ const TRANSLATIONS = {
     'detail.attemptHint': 'Execution order within this downstream request. Health and circuit skips do not count; key selection failures do. This is not the HTTP send count.',
     'history.fallbackBadge': 'Fallback',
     'history.fallbackBadgeHint': 'Served after the first candidate ({a}). Health or circuit skips do not count as an attempt.',
+    'detail.filterModel': 'Filter History to this model',
     'detail.copy': 'Copy',
     'detail.copied': 'Copied',
     'detail.copyFailed': 'Copy failed',
@@ -1212,6 +1213,7 @@ const TRANSLATIONS = {
     'detail.attemptHint': '本次下游请求内的实际执行顺序。健康检查或熔断跳过不计，key 选择失败计入；不等于 HTTP 发送次数。',
     'history.fallbackBadge': '降级',
     'history.fallbackBadgeHint': '由首个候选之外的模型应答（{a}）。健康检查或熔断跳过不计入执行次数。',
+    'detail.filterModel': '在 History 中筛选该模型',
     'detail.copy': '复制',
     'detail.copied': '已复制',
     'detail.copyFailed': '复制失败',
@@ -6213,6 +6215,12 @@ let modalReturnFocus = null;
 // Delegated once: the dialog body is replaced on every open, and a listener
 // attached inside showHistoryDetail would stack one copy per open.
 modalBody.addEventListener('click', async event => {
+  const filter = event.target?.closest?.('[data-filter-model]');
+  if (filter) {
+    closeHistoryModal();
+    viewDistributionHistory(filter.dataset.filterProvider || '', filter.dataset.filterModel || '');
+    return;
+  }
   const button = event.target?.closest?.('[data-copy]');
   if (!button) return;
   try {
@@ -6231,6 +6239,15 @@ function copyableId(value) {
   return `<code class="detail-id">${escapeHtml(value)}</code><button type="button" class="detail-copy" data-copy="${escapeHtml(value)}" aria-label="${escapeHtml(t('detail.copy'))}" title="${escapeHtml(t('detail.copy'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
 }
 
+// filteredModelLink offers the same drill the History table's model rows give:
+// from one request, jump to every request for that model on that platform.
+// Only shown when the record names a routing model to filter by.
+function filteredModelLink(record) {
+  const model = record.model || '';
+  if (!model) return '';
+  return `<button type="button" class="detail-context-link" data-filter-model="${escapeHtml(model)}" data-filter-provider="${escapeHtml(record.provider || '')}" title="${escapeHtml(t('overview.drillHint'))}">${escapeHtml(t('detail.filterModel'))}</button>`;
+}
+
 function showHistoryDetail(record) {
   modal.querySelector('.modal-footer')?.remove();
   const tokenValue = value => value != null ? Number(value).toLocaleString('en-US') : '—';
@@ -6246,6 +6263,7 @@ function showHistoryDetail(record) {
         <div class="detail-context">
           <span>${escapeHtml(providerLabel(record.provider))}</span>
           <span>${escapeHtml(record.scenario || '—')}</span>
+          ${filteredModelLink(record)}
           ${record.requested_model ? `<span class="detail-rerouted" title="${escapeHtml(t('detail.reroutedHint'))}">${escapeHtml(t('detail.requestedModel'))}: ${escapeHtml(record.requested_model)}</span>` : ''}
           <span>${fmtDate(record.start_time)} ${fmtTime(record.start_time)}</span>
         </div>

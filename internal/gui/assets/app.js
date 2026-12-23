@@ -2121,6 +2121,19 @@ const PerfModule = {
     document.getElementById('perf-provider')?.addEventListener('change', () => this.refresh());
     document.getElementById('btn-refresh-perf')?.addEventListener('click', () => this.refresh());
 
+    // The default sort (count, descending) is applied in render() from the
+    // start; mark it on the header too so the arrow shows which column is
+    // ordered before the first click.
+    const markPerfSort = () => {
+      document.querySelectorAll('.perf-table .sortable').forEach(th => {
+        const selected = th.dataset.sort === this.sortField;
+        th.classList.toggle('asc', selected && this.sortDir === 'asc');
+        th.classList.toggle('desc', selected && this.sortDir === 'desc');
+        th.setAttribute('aria-sort', selected ? (this.sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+      });
+    };
+    this.markSort = markPerfSort;
+    markPerfSort();
     document.querySelectorAll('.perf-table .sortable').forEach(th => {
       th.addEventListener('click', () => {
         const field = th.dataset.sort;
@@ -2130,12 +2143,7 @@ const PerfModule = {
           this.sortField = field;
           this.sortDir = 'desc';
         }
-        document.querySelectorAll('.perf-table .sortable').forEach(s => {
-          s.classList.remove('asc', 'desc');
-          s.setAttribute('aria-sort', 'none');
-        });
-        th.classList.add(this.sortDir);
-        th.setAttribute('aria-sort', this.sortDir === 'asc' ? 'ascending' : 'descending');
+        markPerfSort();
         this.render();
       });
     });

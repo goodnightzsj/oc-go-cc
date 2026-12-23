@@ -2793,7 +2793,15 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
      its trailing share percentage - wrap it instead, as the phone rule does. */
   .analytics-page .analytics-comparison-grid .analytics-distribution-row small { white-space: normal; overflow: visible; text-overflow: clip; }
 }
-.analytics-page .analytics-comparison-grid .analytics-table td code { white-space: nowrap; overflow-wrap: normal; }
+/* In the comparison grid the model column is the table's only shrinkable
+   column. The 6-column table measured a 744px min-content inside a 701px
+   scroll box at 1440 (Model 294px = the longest code 274px + padding, plus
+   nowrap header labels), so the Cost column clipped. Letting the header
+   labels wrap drops the floor to ~661px and keeps the full model id visible;
+   the code itself stays one line and ellipsizes only if a cell is still too
+   narrow (the full id is in the title either way). */
+.analytics-page .analytics-comparison-grid .analytics-table thead th { white-space: normal; }
+.analytics-page .analytics-comparison-grid .analytics-table td code { white-space: nowrap; overflow-wrap: normal; max-width: 100%; }
 
 /* ── History column chooser ───────────────────────────────────── */
 .history-columns-menu { position: relative; }

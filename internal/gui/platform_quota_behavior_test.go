@@ -68,6 +68,13 @@ async function checks() {
     assert.ok(get('quota-local-note').textContent.includes(PROVIDERS[provider].name));
     assert.ok(get('quota-local-note').textContent.includes('not an account bill or balance'));
     assert.equal(get('quota-local-error').hidden,true);
+    // The status word carries the outcome: a partial lookup is amber, a failed
+    // one red, and an available (or loading) lookup stays neutral.
+    {
+      const metaEl = get('quota-meta');
+      assert.equal(metaEl.classList.contains('is-error'), false, 'a non-error status must not be red: ' + provider);
+      assert.equal(metaEl.classList.contains('is-warn'), false, 'a non-partial status must not be amber: ' + provider);
+    }
     assert.equal(get('btn-refresh-quota').disabled,false,'refresh must remain enabled on every platform');
     if (provider === 'opencode-go') {
       assert.equal(get('quota-remaining').textContent,'$22.50','Go window gauges are preserved');
@@ -124,6 +131,8 @@ async function checks() {
   // OpenRouter keeps its quota logic and rendering even though the dashboard no
   // longer offers it, so its view is exercised directly.
   await selectProvider('openrouter');
+  assert.equal(get('quota-meta').classList.contains('is-warn'), true, 'a partial account status reads as amber');
+  assert.equal(get('quota-meta').classList.contains('is-error'), false);
   let accountHTML = get('quota-openrouter-accounts').innerHTML;
   assert.ok(accountHTML.includes(t('openrouter.noLimit')),'a null key limit must be named as an uncapped key');
   assert.ok(!accountHTML.includes(t('openrouter.balance')),'key balances must not masquerade as account balances');

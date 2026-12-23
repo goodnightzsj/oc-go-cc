@@ -9303,7 +9303,15 @@ const QuotaModule = {
     if (view?.currency) meta.push(view.currency);
     if (view?.fetched_at) meta.push(t('quota.updated').replace('{time}', fmtTime(view.fetched_at)));
     if (view?.cached) meta.push(t('quota.cached'));
-    this.setText('quota-meta', !view && this.loading ? t('data.loading') : meta.join(' · '));
+    // The status word is the one line that says whether the account data is
+    // trustworthy; colour it so "lookup failed" does not read the same as
+    // "retrieved". Loading and an absent view stay neutral.
+    const metaEl = document.getElementById('quota-meta');
+    if (metaEl) {
+      metaEl.textContent = !view && this.loading ? t('data.loading') : meta.join(' · ');
+      metaEl.classList.toggle('is-error', view?.status === 'error');
+      metaEl.classList.toggle('is-warn', view?.status === 'partial');
+    }
     this.setText('quota-source', view?.source ? t('quota.source.' + view.source) : '');
     this.setText('quota-endpoint', view?.endpoint ? t('quota.endpoint').replace('{url}', view.endpoint) : '');
     const error = document.getElementById('quota-error');

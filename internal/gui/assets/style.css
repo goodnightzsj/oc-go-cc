@@ -1628,6 +1628,7 @@ input, select, textarea { accent-color: var(--ui-indigo); }
 .page-meta, .metric-label, .metric-note, .section-heading, .quota-disclaimer,
 .quota-figures dt, .quota-key, .history-summary-metrics span, .history-summary-note { font-size: 12px; }
 .page-meta.is-error { color: var(--ui-red); }
+.page-meta.is-warn { color: var(--ui-amber); }
 .metric-value { overflow-wrap: anywhere; }
 .metric-note, .quota-notice, .quota-figures dd { overflow-wrap: anywhere; }
 .reference-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }

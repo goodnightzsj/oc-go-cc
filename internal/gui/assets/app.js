@@ -484,6 +484,8 @@ const TRANSLATIONS = {
     'cmd.gotoAnalytics': 'Go to Analytics',
     'cmd.gotoFingerprint': 'Go to Fingerprint',
     'cmd.shortcuts': 'Keyboard Shortcuts',
+    'cmd.toggleTheme': 'Switch Color Theme',
+    'cmd.toggleLang': 'Switch Language',
     'cmd.dataLabel': 'Matching data',
     'cmd.dataModels': 'Models',
     'cmd.dataRequests': 'Recent requests',
@@ -1267,6 +1269,8 @@ const TRANSLATIONS = {
     'cmd.gotoAnalytics': '前往用量分析',
     'cmd.gotoFingerprint': '前往模型指纹',
     'cmd.shortcuts': '键盘快捷键',
+    'cmd.toggleTheme': '切换配色主题',
+    'cmd.toggleLang': '切换语言',
     'cmd.dataLabel': '匹配数据',
     'cmd.dataModels': '模型',
     'cmd.dataRequests': '最近请求',
@@ -6599,6 +6603,15 @@ function executeCommand(action, el) {
       break;
     case 'shortcuts':
       openShortcuts();
+      break;
+    case 'toggle-theme':
+      cycleTheme();
+      break;
+    case 'toggle-lang':
+      toggleLanguage();
+      break;
+    case 'export-csv':
+      exportHistoryCSV();
       break;
     case 'filter-model': {
       // A model row narrows History to that model (and its platform when

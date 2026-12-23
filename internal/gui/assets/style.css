@@ -2353,6 +2353,11 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 .status-badge { padding: 4px 10px 4px 9px; border: 1px solid var(--ui-line); border-radius: 999px; background: var(--ui-surface); font-size: 11.5px; }
 .status-dot { width: 7px; height: 7px; }
 .status-dot.running { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-green) 22%, transparent); }
+/* While polls are failing (the conn-stale badge is already shouting red) the
+   running pill must not stay green: the tone follows the dot. */
+.status-badge.is-stale { border-color: color-mix(in srgb, var(--ui-red) 45%, var(--ui-line)); }
+.status-badge.is-stale #status-text { color: var(--ui-red); }
+.status-badge.is-stale #status-dot { box-shadow: none; }
 
 /* ── Page frame ────────────────────────────────────────────────── */
 .page-shell { max-width: 1420px; padding: 30px clamp(18px, 2.6vw, 36px) 56px; }

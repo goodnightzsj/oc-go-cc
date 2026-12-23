@@ -4348,6 +4348,7 @@ function markPollOk() {
     el.hidden = true;
     el.title = '';
   }
+  document.getElementById('status-badge')?.classList.remove('is-stale');
 }
 
 function markPollFail() {
@@ -4366,6 +4367,8 @@ function markPollFail() {
   // A stale panel must not keep claiming the proxy is up.
   const dot = document.getElementById('status-dot');
   if (dot) dot.className = 'status-dot stale';
+  const badge = document.getElementById('status-badge');
+  if (badge) badge.classList.add('is-stale');
 }
 
 /* ── Helpers ───────────────────────────────────────────────────── */

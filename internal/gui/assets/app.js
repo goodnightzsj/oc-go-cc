@@ -478,6 +478,9 @@ const TRANSLATIONS = {
     'cmd.gotoAnalytics': 'Go to Analytics',
     'cmd.gotoFingerprint': 'Go to Fingerprint',
     'cmd.shortcuts': 'Keyboard Shortcuts',
+    'cmd.dataLabel': 'Matching data',
+    'cmd.dataModels': 'Models',
+    'cmd.dataRequests': 'Recent requests',
     'shortcuts.title': 'Keyboard shortcuts',
     'shortcuts.subtitle': 'Navigate and act without leaving the keyboard',
     'shortcuts.palette': 'Command palette',
@@ -1247,6 +1250,9 @@ const TRANSLATIONS = {
     'cmd.gotoAnalytics': '前往用量分析',
     'cmd.gotoFingerprint': '前往模型指纹',
     'cmd.shortcuts': '键盘快捷键',
+    'cmd.dataLabel': '匹配数据',
+    'cmd.dataModels': '模型',
+    'cmd.dataRequests': '最近请求',
     'shortcuts.title': '键盘快捷键',
     'shortcuts.subtitle': '不离开键盘即可导航与操作',
     'shortcuts.palette': '打开命令面板',
@@ -3035,7 +3041,15 @@ function renderOverviewUsage(data, trend, latency) {
   if (today.est_cost_usd != null) {
     costNotes.push(`${currentLang === 'zh' ? '今日' : 'Today'} (UTC) ${windowCost(today)} · ${t('data.retained')} ${windowCost(retained)}`);
   }
-  set('m-cost-note', costNotes.join(' · ') || t('analytics.currencyUSD'));
+  // The caption is a coverage sentence plus two sub-window amounts. Joined on
+  // one line it ran to four lines in the narrow KPI cell while its peers
+  // stay on one; a newline between the two (rendered by white-space:
+  // pre-line) breaks it into two short blocks. The joined text is unchanged
+  // for readers of textContent, and the tooltip carries it flat.
+  const costNoteText = costNotes.join('\n') || t('analytics.currencyUSD');
+  set('m-cost-note', costNoteText);
+  const costNoteEl = document.getElementById('m-cost-note');
+  if (costNoteEl) costNoteEl.title = costNoteText.replace(/\n/g, ' · ');
   set('m-throughput', lastMinute.total_requests != null ? t('metric.perMinute').replace('{v}', fmt(lastMinute.total_requests)) : '—');
   set('m-throughput-note', hasUsageTokens(lastMinute) ? `${compactTotal(lastMinute)} TPM` : '');
   const known = Number(summary.known_requests || 0);
@@ -6308,17 +6322,77 @@ function updateCommandList(query) {
   // is the only one worth offering. Showing both invites picking the no-op.
   const proxyToggle = document.getElementById('toggle-proxy');
   const running = proxyToggle ? !!proxyToggle.checked : null;
+  let anyVisible = false;
   document.querySelectorAll('.command-item').forEach(item => {
+    if (item.classList.contains('command-item-data')) return;
     const action = item.dataset.action;
     const stale = (action === 'start-proxy' && running === true) || (action === 'stop-proxy' && running === false);
     const label = item.querySelector('.command-item-label').textContent.toLowerCase();
     const isVisible = !stale && label.includes(q);
     item.classList.toggle('hidden', !isVisible);
-    if (isVisible && !firstVisible) firstVisible = item;
+    if (isVisible) { anyVisible = true; if (!firstVisible) firstVisible = item; }
   });
+  // Data matches (models in the current view, recent requests) live in their
+  // own list so the command list's markup stays fixed. They only appear while
+  // a query is typed: an empty palette is a menu, not a search.
+  renderCommandDataResults(q);
   // A filtered list selects its top match, so Enter runs what the reader can
   // see. An empty query selects nothing.
-  selectCommandItem(q.trim() ? firstVisible : null);
+  const top = firstVisible || (anyVisible ? null : document.querySelector('.command-list-dynamic .command-item'));
+  selectCommandItem(q.trim() ? top : null);
+}
+
+// renderCommandDataResults fills #command-list-dynamic from data the page
+// already holds: the latest overview payload (models by requests/cost, the
+// newest requests) and the metric counters. Model rows narrow History to that
+// model; request rows open that request's detail. No fetch is issued here - a
+// palette that waits on the network is worse than one that shows what it has.
+function renderCommandDataResults(q) {
+  const list = document.getElementById('command-list-dynamic');
+  if (!list) return;
+  if (!q.trim()) {
+    list.hidden = true;
+    list.innerHTML = '';
+    return;
+  }
+  const view = lastOverviewView && lastOverviewView.data;
+  const models = new Map();
+  for (const m of (view && view.models) || []) {
+    if (m && m.model) models.set(m.model, {model: m.model, provider: m.provider || '', requests: Number(m.requests || 0)});
+  }
+  for (const [model, count] of Object.entries(lastModelCounts || {})) {
+    if (!models.has(model)) models.set(model, {model, provider: '', requests: Number(count || 0)});
+  }
+  const modelRows = [...models.values()]
+    .filter(m => m.model.toLowerCase().includes(q))
+    .sort((a, b) => b.requests - a.requests)
+    .slice(0, 5);
+  const recent = ((view && view.recent) || [])
+    .filter(r => `${r.model || ''} ${r.id || ''} ${r.error_msg || ''}`.toLowerCase().includes(q))
+    .slice(0, 4);
+  const parts = [];
+  if (modelRows.length) {
+    parts.push(`<div class="command-group-label">${escapeHtml(t('cmd.dataModels'))}</div>`);
+    for (const m of modelRows) {
+      parts.push(`<div class="command-item command-item-data" role="option" data-action="filter-model" data-model="${escapeHtml(m.model)}" data-provider="${escapeHtml(m.provider)}">
+        <span class="command-item-label"><code>${escapeHtml(m.model)}</code></span>
+        <span class="command-item-meta">${escapeHtml(providerLabel(m.provider))}${m.requests ? ` · ${m.requests.toLocaleString('en-US')} ${escapeHtml(t('analytics.requests'))}` : ''}</span>
+      </div>`);
+    }
+  }
+  if (recent.length) {
+    parts.push(`<div class="command-group-label">${escapeHtml(t('cmd.dataRequests'))}</div>`);
+    for (const r of recent) {
+      const ok = r.outcome_known === false ? 'unknown' : (r.success ? 'ok' : 'fail');
+      const label = r.model || t('detail.unknown');
+      parts.push(`<div class="command-item command-item-data" role="option" data-action="open-request" data-id="${escapeHtml(r.id || '')}">
+        <span class="command-item-label"><span class="recent-dot is-${ok}" aria-hidden="true"></span>${escapeHtml(label)}</span>
+        <span class="command-item-meta">${escapeHtml(fmtRelativeTime(r.start_time))}</span>
+      </div>`);
+    }
+  }
+  list.innerHTML = parts.join('');
+  list.hidden = !parts.length;
 }
 
 commandInput?.addEventListener('input', function(e) {
@@ -6346,19 +6420,27 @@ commandInput?.addEventListener('keydown', function(e) {
     e.preventDefault();
     const selected = document.querySelector('.command-item.selected');
     if (!selected) return; // no selection: do not run a command by accident
-    executeCommand(selected.dataset.action);
+    executeCommand(selected.dataset.action, selected);
     closeCommandPalette();
   }
 });
 
 document.querySelectorAll('.command-item').forEach(item => {
   item.addEventListener('click', function() {
-    executeCommand(this.dataset.action);
+    executeCommand(this.dataset.action, this);
     closeCommandPalette();
   });
 });
+// Data rows are rebuilt on every keystroke, so they are handled by delegation
+// on the list container rather than per-row listeners.
+document.getElementById('command-list-dynamic')?.addEventListener('click', function(event) {
+  const item = event.target?.closest?.('.command-item');
+  if (!item) return;
+  executeCommand(item.dataset.action, item);
+  closeCommandPalette();
+});
 
-function executeCommand(action) {
+function executeCommand(action, el) {
   switch (action) {
     case 'start-proxy':
       document.getElementById('toggle-proxy').checked = true;
@@ -6397,6 +6479,16 @@ function executeCommand(action) {
       break;
     case 'shortcuts':
       openShortcuts();
+      break;
+    case 'filter-model': {
+      // A model row narrows History to that model (and its platform when
+      // known), the same drill the distribution rows use.
+      const provider = el?.dataset?.provider || '';
+      viewDistributionHistory(provider, el?.dataset?.model || '');
+      break;
+    }
+    case 'open-request':
+      openRecentRequest(el?.dataset?.id || '');
       break;
   }
 }

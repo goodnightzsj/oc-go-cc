@@ -1,0 +1,51 @@
+package gui
+
+import "testing"
+
+// The overview's glance band is always live, whatever the 7/30/90 window: the
+// pulse buckets the recent feed's start times into one-minute slots for the
+// last half hour, and a row that is still running shows its running time.
+func TestOverviewGlancePulseAndLiveRows(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const now = Date.UTC(2026, 11, 23, 1, 30, 0);
+  Date.now = () => now;
+  const minute = 60000;
+  const items = [
+    {id:'a', start_time:new Date(now - 20*1000).toISOString(), start_unix_ms:now - 20*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true, total_tokens:10},
+    {id:'b', start_time:new Date(now - 50*1000).toISOString(), start_unix_ms:now - 50*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true, total_tokens:10},
+    {id:'c', start_time:new Date(now - 5*minute).toISOString(), start_unix_ms:now - 5*minute, provider:'workbuddy', model:'m1', success:true, outcome_known:true, total_tokens:10},
+    {id:'d', start_time:new Date(now - 70*minute).toISOString(), start_unix_ms:now - 70*minute, provider:'workbuddy', model:'m1', success:true, outcome_known:true, total_tokens:10},
+    {id:'live', start_time:new Date(now - 12*1000).toISOString(), start_unix_ms:now - 12*1000, provider:'workbuddy', model:'m2', success:false, outcome_known:false, total_tokens:0},
+  ];
+  renderOverviewPulse(items);
+  const svg = get('glance-pulse-plot').innerHTML;
+  assert.ok(svg.includes('<svg'), 'pulse drew an svg');
+  assert.equal((svg.match(/<rect /g) || []).length, 30, 'one bar per minute of the half hour');
+  // Two requests in the newest minute, one five minutes back; the 70-minute
+  // row is outside the window and must not count.
+  assert.equal((svg.match(/pulse-bar is-now/g) || []).length, 1, 'the newest minute is highlighted');
+  const counts = get('glance-pulse-counts').innerHTML;
+  assert.ok(counts.includes('>3<'), 'last-minute count = 3 (two answered + one live)');
+  assert.ok(get('glance-pulse-plot').getAttribute('aria-label').includes(t('glance.pulseLabel')));
+  // An empty feed says so rather than drawing zero bars as data.
+  renderOverviewPulse([]);
+  assert.ok(get('glance-pulse-plot').innerHTML.includes(t('glance.pulseEmpty')));
+  // Live rows carry a running clock that the ticker advances without a poll.
+  renderRecentRequests(items);
+  const list = get('recent-requests-list').innerHTML;
+  assert.ok(list.includes('recent-row is-live'), 'an unknown-outcome row is live');
+  assert.ok(list.includes('data-started="' + (now - 12*1000) + '"'));
+  const row = {dataset:{started:String(now - 12*1000)}, querySelector: sel => sel === '[data-elapsed]' ? elapsed : sel === '.recent-time' ? time : null};
+  const elapsed = {textContent:''}, time = {textContent:''};
+  const oldQuery = get('recent-requests-list').querySelectorAll;
+  get('recent-requests-list').querySelectorAll = sel => sel.includes('.recent-row.is-live') ? [row] : [];
+  Date.now = () => now + 3000;
+  updateLiveElapsed();
+  get('recent-requests-list').querySelectorAll = oldQuery;
+  assert.ok(elapsed.textContent.includes('15'), 'ticker advanced the elapsed text: ' + elapsed.textContent);
+  assert.ok(time.textContent.includes('15'), 'ticker advanced the time cell: ' + time.textContent);
+}
+`+platformBehaviorRunScript)
+}

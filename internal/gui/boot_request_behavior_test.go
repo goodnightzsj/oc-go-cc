@@ -20,7 +20,12 @@ async function checks() {
   // Overview is the boot tab (no hash in the harness): its three reads, plus
   // the global process status, runtime switches and catalog age. Nothing for
   // another tab's data.
-  for (const own of ['/api/analytics/summary', '/api/analytics/tokens/trend', '/api/perf/aggregate']) {
+  // The overview's compare=1 summary is read twice on purpose: once for the
+  // live glance band (recent feed + pulse), which the server answers before
+  // the wide windowed scan, and once for the KPIs, trend and latency. Both
+  // reads answer the same query and the server caches the aggregates.
+  assert.equal(count('/api/analytics/summary'), 2, 'overview boot reads the summary once for the glance band and once for the KPIs');
+  for (const own of ['/api/analytics/tokens/trend', '/api/perf/aggregate']) {
     assert.equal(count(own), 1, 'overview boot must read ' + own + ' exactly once');
   }
   for (const other of ['/api/history', '/api/history/summary', '/api/history/channels',

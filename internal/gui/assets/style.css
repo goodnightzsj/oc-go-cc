@@ -2741,10 +2741,8 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 .overview-metrics .metric-cell .metric-delta:not(:empty) ~ .metric-note { margin-top: 2px; }
 
 
-/* ── Overview duo: daily cost + recent activity ────────────────── */
-.overview-duo { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-.overview-duo > .analytics-section { margin-bottom: 14px; }
-.overview-duo #daily-spend .daily-bars { height: 196px; }
+/* ── Overview daily cost ────────────────────────────────────────── */
+#daily-spend .daily-bars { height: 196px; }
 /* Bounded so the feed never stretches the daily-cost card beside it; the height
    is a whole number of rows (46px row + 2px gap) so it never clips one in half. */
 /* Five rows (6 x 48 - 2 = 286) before the feed scrolls; the bound keeps it from
@@ -2770,9 +2768,6 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 .recent-tokens { color: var(--ui-text); font-variant-numeric: tabular-nums; text-align: right; }
 .recent-cost { color: var(--ui-muted); font-variant-numeric: tabular-nums; text-align: right; min-width: 62px; }
 .recent-empty { padding: 18px 6px; color: var(--ui-muted); font-size: 12px; text-align: center; }
-@media (max-width: 1100px) {
-  .overview-duo { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 640px) {
   .recent-row { grid-template-columns: 8px minmax(0, 1fr) auto auto; }
   .recent-row .recent-cost { display: none; }
@@ -2851,3 +2846,31 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 .shortcuts-list dt { display: flex; align-items: center; gap: 4px; color: var(--ui-muted); font-size: 12px; white-space: nowrap; }
 .shortcuts-list dd { margin: 0; font-size: 12.5px; color: var(--ui-text); text-align: right; }
 .shortcuts-list kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border: 1px solid var(--ui-line); border-radius: 6px; background: var(--ui-surface-raised); font-family: var(--ui-mono, ui-monospace, monospace); font-size: 11px; text-align: center; color: var(--ui-text); }
+
+/* ── Live glance band: 30-minute pulse + recent feed ──────────────── */
+.glance-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; margin: 0 0 14px; align-items: stretch; }
+.glance-grid > .analytics-section { margin-bottom: 0; min-width: 0; }
+.glance-pulse { display: flex; flex-direction: column; }
+.glance-pulse-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.glance-pulse-head .metric-label { margin: 0; }
+.glance-pulse-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ui-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.glance-pulse-counts:empty { display: none; }
+.glance-pulse-counts span { white-space: nowrap; }
+.glance-pulse-counts strong { color: var(--ui-text); font-weight: 650; }
+.glance-pulse-plot { flex: 1 1 auto; min-height: 64px; display: flex; align-items: flex-end; }
+.glance-pulse-plot svg { width: 100%; height: 64px; display: block; }
+.glance-pulse-plot .pulse-empty { width: 100%; padding: 20px 6px; }
+.pulse-bar { fill: color-mix(in srgb, var(--ui-indigo) 55%, transparent); }
+.pulse-bar.is-now { fill: var(--ui-indigo); }
+.pulse-bar.is-zero { fill: color-mix(in srgb, var(--ui-line) 80%, transparent); }
+.glance-pulse-foot { display: flex; justify-content: space-between; margin-top: 6px; color: var(--ui-muted); font-size: 10.5px; letter-spacing: .02em; }
+.glance-feed .section-heading { margin-bottom: 10px; }
+.glance-feed .recent-feed { max-height: 228px; }
+.recent-row.is-live .recent-time { color: var(--ui-amber); font-weight: 600; }
+.recent-row.is-live .recent-dot.is-unknown { animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .recent-row.is-live .recent-dot.is-unknown { animation: none; } }
+@media (max-width: 1100px) {
+  .glance-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.recent-row.is-live .recent-dot.is-unknown { background: var(--ui-amber); }

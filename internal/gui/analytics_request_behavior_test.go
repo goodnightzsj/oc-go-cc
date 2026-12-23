@@ -98,7 +98,7 @@ async function checks() {
   for (const id of VIEW_CONTROLS.platform) assert.equal(get(id).value,'workbuddy','filter synchronization was lost');
   assert.equal(QuotaModule.provider,'workbuddy');
   for (const [tab, run, count] of [
-    ['overview',()=>refreshOverviewUsage(),3],
+    ['overview',()=>refreshOverviewUsage(),4],
     ['performance',()=>PerfModule.refresh(),1],
     ['analytics',()=>AnalyticsModule.load(true),3],
   ]) {

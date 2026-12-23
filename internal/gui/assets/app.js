@@ -456,6 +456,16 @@ const TRANSLATIONS = {
     'overview.drillHint': 'View matching requests in History',
     'overview.recentNow': 'just now',
     'overview.pointsUnit': 'pt',
+    'glance.pulse': 'Live activity',
+    'glance.pulseLabel': 'Requests per minute, last 30 minutes',
+    'glance.ago30': '30 min ago',
+    'glance.now': 'now',
+    'glance.pulseNow': 'Last minute',
+    'glance.pulseSum': 'In 30 min',
+    'glance.pulsePeak': 'peak {n}/min',
+    'glance.pulseEmpty': 'No requests in the last 30 minutes',
+    'glance.pulseTime': '{t} · {n} req',
+    'glance.elapsed': 'elapsed {v}',
     'cmd.paletteLabel': 'Command palette',
     'cmd.placeholder': 'Type a command or search...',
     'cmd.searchLabel': 'Command search',
@@ -1215,6 +1225,16 @@ const TRANSLATIONS = {
     'overview.drillHint': '在历史请求中查看匹配请求',
     'overview.recentNow': '刚刚',
     'overview.pointsUnit': '个百分点',
+    'glance.pulse': '实时动态',
+    'glance.pulseLabel': '最近 30 分钟每分钟请求数',
+    'glance.ago30': '30 分钟前',
+    'glance.now': '现在',
+    'glance.pulseNow': '最近 1 分钟',
+    'glance.pulseSum': '30 分钟合计',
+    'glance.pulsePeak': '峰值 {n}/分',
+    'glance.pulseEmpty': '最近 30 分钟没有请求',
+    'glance.pulseTime': '{t} · {n} 次',
+    'glance.elapsed': '耗时 {v}',
     'cmd.paletteLabel': '命令面板',
     'cmd.placeholder': '输入命令或搜索...',
     'cmd.searchLabel': '命令搜索',
@@ -1626,6 +1646,7 @@ function toggleLanguage() {
   // has to rebuild them rather than leave the previous language in place.
   syncChannelFilter();
   if (lastOverviewView) renderOverviewUsage(lastOverviewView.data, lastOverviewView.trend, lastOverviewView.latency);
+  if (lastOverviewGlance) renderOverviewGlance();
 }
 
 // The shortcut hints are written for macOS (⌘K, ⌘F, ⌘1…⌘8) because that is
@@ -2614,6 +2635,15 @@ let lastOverviewView = null;
 let overviewLoadSeq = 0;
 let overviewRequest = null;
 let overviewQuery = '';
+// The live glance band (pulse chart + recent feed) has its own request and
+// sequence. It is fed by the same compare=1 summary call as the KPIs - the
+// server answers the small recent query before the wide windowed scan - so
+// splitting the reads lets the feed and pulse land while the KPIs are still
+// computing, without adding a request to the page.
+let overviewGlanceSeq = 0;
+let overviewGlanceQuery = '';
+let lastOverviewGlance = null;
+const PULSE_MINUTES = 30;
 // Upper bound on how many history rows are rendered into the DOM at once.
 // Keeps long-session history tables fast while the count reflects all rows.
 const HISTORY_RENDER_LIMIT = 200;
@@ -2639,6 +2669,7 @@ function cancelTabRequests(name) {
     overviewLoadSeq++;
     overviewRequest?.abort();
     overviewRequest = null;
+    overviewGlanceSeq++;
   }
   if (name === 'history') {
     clearTimeout(historyRefreshTimer);
@@ -2722,6 +2753,10 @@ function startPolling() {
   setInterval(() => {
     if (!document.hidden && activeTab === 'performance') PerfModule.refresh();
   }, 6000);
+  // Running-time ticker for live feed rows on the overview.
+  setInterval(() => {
+    if (!document.hidden && activeTab === 'overview') updateLiveElapsed();
+  }, 1000);
 }
 
 // Lightweight poll: metrics + catalog age only. Paused while the tab is
@@ -2856,15 +2891,30 @@ async function refreshOverviewUsage() {
   overviewRequest?.abort();
   const controller = overviewRequest = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS);
-  if (overviewQuery !== params.toString() || !lastOverviewView) {
-    overviewQuery = params.toString();
+  const query = params.toString();
+  const changed = overviewQuery !== query;
+  if (changed || !lastOverviewView) {
+    overviewQuery = query;
     clearOverviewUsage(true);
   }
   const errorEl = document.getElementById('overview-error');
   if (errorEl) errorEl.hidden = true;
+  const url = `/api/analytics/summary?${params}&compare=1`;
+  if (changed || !lastOverviewGlance) {
+    // A new query supersedes the glance read too. The new read starts after
+    // the full request is cancelled above; both share this controller's
+    // signal, so hiding the tab cancels them together.
+    overviewGlanceQuery = query;
+    const glanceSeq = ++overviewGlanceSeq;
+    fetchJSON(url, {signal: controller.signal}).then(usage => {
+      if (glanceSeq !== overviewGlanceSeq || !usage) return;
+      lastOverviewGlance = {data: usage, trend: lastOverviewView?.trend || []};
+      renderOverviewGlance();
+    }).catch(() => {});
+  }
   try {
     const [usage, trend, latency] = await Promise.all([
-      fetchJSON(`/api/analytics/summary?${params}&compare=1`, {signal: controller.signal}),
+      fetchJSON(url, {signal: controller.signal}),
       fetchJSON(`/api/analytics/tokens/trend?${params}`, {signal: controller.signal}),
       fetchJSON(`/api/perf/aggregate?${latencyParams}`, {signal: controller.signal}),
     ]);
@@ -2890,7 +2940,6 @@ async function refreshOverviewUsage() {
 function clearOverviewUsage(loading = false) {
   lastOverviewView = null;
   document.getElementById('overview-empty').hidden = true;
-  document.getElementById('overview-insights').hidden = false;
   ['m-total', 'm-tokens', 'm-cache-hit', 'm-throughput', 'm-success', 'm-cost'].forEach(id => {
     document.getElementById(id).textContent = loading ? '…' : '—';
     document.getElementById(id + '-note').textContent = '';
@@ -2903,20 +2952,26 @@ function clearOverviewUsage(loading = false) {
     const el = document.getElementById(id);
     if (el) el.textContent = '';
   });
-  AnalyticsModule.renderPlatformHealth([], null);
-  AnalyticsModule.renderDailySpend([]);
-  renderRecentRequests(null, loading);
   ['overview-request-trend', 'overview-token-trend', 'overview-provider-distribution', 'overview-model-distribution'].forEach(id => {
     delete AnalyticsModule.chartData[id];
     document.getElementById(id).innerHTML = `<div class="empty-state">${t(loading ? 'data.loading' : 'detail.unavailable')}</div>`;
   });
+  AnalyticsModule.renderPlatformHealth([], null);
+  AnalyticsModule.renderDailySpend([]);
+  if (loading) {
+    const list = document.getElementById('recent-requests-list');
+    if (list) list.innerHTML = `<li class="recent-empty">${escapeHtml(t('data.loading'))}</li>`;
+    const plot = document.getElementById('glance-pulse-plot');
+    if (plot) plot.innerHTML = `<div class="empty-state pulse-empty">${escapeHtml(t('data.loading'))}</div>`;
+    const counts = document.getElementById('glance-pulse-counts');
+    if (counts) counts.innerHTML = '';
+  }
 }
 
 function renderOverviewUsage(data, trend, latency) {
   const summary = data.summary || {};
   trend = (trend || []).map(point => ({...point, provider: data.provider}));
   document.getElementById('overview-empty').hidden = summary.total_requests !== 0;
-  document.getElementById('overview-insights').hidden = summary.total_requests === 0;
   const input = Number(summary.input_tokens || 0);
   const output = Number(summary.output_tokens || 0);
   const cacheRead = Number(summary.cache_read_tokens || 0);
@@ -3042,6 +3097,7 @@ function renderOverviewUsage(data, trend, latency) {
   }));
   const filledTrend = fillRecentDailyTrend(trend || [], overviewDays);
   lastOverviewView = {data, trend: trend || [], latency};
+  document.getElementById('overview-insights').hidden = summary.total_requests === 0;
   AnalyticsModule.renderRequestTrend(filledTrend, 'overview-request-trend');
   AnalyticsModule.renderTokenLines(filledTrend, 'overview-token-trend');
   const valueKey = overviewBreakdownMetric === 'cost' ? 'cost_usd'
@@ -3050,7 +3106,70 @@ function renderOverviewUsage(data, trend, latency) {
   AnalyticsModule.renderDistribution('overview-model-distribution', withTotal(data.models), valueKey, 'model');
   AnalyticsModule.renderPlatformHealth(data.providers, lastCircuitBreakers);
   AnalyticsModule.renderDailySpend(trend);
-  renderRecentRequests(data.recent);
+  lastOverviewGlance = {data, trend: trend || []};
+  renderOverviewGlance();
+}
+
+// renderOverviewGlance draws the band that is always live, whatever the
+// window: the last-30-minutes pulse (derived from the recent feed, the only
+// per-request times the compare=1 summary carries) and the recent-request feed
+// itself. It is called from both the glance read and the full render, so a
+// language switch or a slow aggregate finishing first never leaves it stale.
+function renderOverviewGlance() {
+  renderRecentRequests(lastOverviewGlance ? lastOverviewGlance.data.recent : null, false);
+  renderOverviewPulse(lastOverviewGlance ? lastOverviewGlance.data.recent : null);
+}
+
+// renderOverviewPulse buckets the recent feed's start times into one-minute
+// slots for the last PULSE_MINUTES and draws them as bars. The feed is the 8
+// newest requests, not a complete minute-by-minute series, so this is an
+// activity pulse (are requests landing right now?) and not a throughput chart;
+// the true per-minute rate is the "last-minute throughput" card above.
+function renderOverviewPulse(items) {
+  const plot = document.getElementById('glance-pulse-plot');
+  const counts = document.getElementById('glance-pulse-counts');
+  if (!plot) return;
+  const now = Date.now();
+  const minute = 60000;
+  const nowMinute = Math.floor(now / minute) * minute;
+  const buckets = new Array(PULSE_MINUTES).fill(0);
+  let sum = 0, peak = 0, latest = null;
+  for (const item of items || []) {
+    const t = Number(item.start_unix_ms) || (item.start_time ? Date.parse(item.start_time) : NaN);
+    if (!Number.isFinite(t)) continue;
+    const slot = PULSE_MINUTES - 1 - Math.floor((nowMinute - t) / minute);
+    if (slot < 0 || slot >= PULSE_MINUTES) continue;
+    buckets[slot]++;
+    sum++;
+    if (buckets[slot] > peak) peak = buckets[slot];
+    if (latest == null || t > latest) latest = t;
+  }
+  const lastMinute = buckets[PULSE_MINUTES - 1];
+  if (counts) {
+    counts.innerHTML = `<span>${escapeHtml(t('glance.pulseNow'))} <strong>${fmt(lastMinute)}</strong></span>`
+      + `<span>${escapeHtml(t('glance.pulseSum'))} <strong>${fmt(sum)}</strong></span>`
+      + (peak > 1 ? `<span>${escapeHtml(t('glance.pulsePeak').replace('{n}', fmt(peak)))}</span>` : '');
+  }
+  if (!items || !items.length || !sum) {
+    plot.innerHTML = `<div class="empty-state pulse-empty">${escapeHtml(t('glance.pulseEmpty'))}</div>`;
+    plot.setAttribute('aria-label', t('glance.pulseEmpty'));
+    return;
+  }
+  const width = 520, height = 64, gap = 2;
+  const barW = (width - gap * (PULSE_MINUTES - 1)) / PULSE_MINUTES;
+  const top = Math.max(1, peak);
+  const bars = buckets.map((n, i) => {
+    const h = n ? Math.max(3, Math.round(n / top * (height - 2))) : 1;
+    const cls = n ? (i === PULSE_MINUTES - 1 ? 'pulse-bar is-now' : 'pulse-bar') : 'pulse-bar is-zero';
+    const x = (i * (barW + gap)).toFixed(2);
+    const y = height - h;
+    return `<rect class="${cls}" x="${x}" y="${y}" width="${barW.toFixed(2)}" height="${h}" rx="1.5"></rect>`;
+  }).join('');
+  plot.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
+  const label = latest != null
+    ? t('glance.pulseTime').replace('{t}', fmtTime(new Date(latest).toISOString())).replace('{n}', fmt(lastMinute))
+    : t('glance.pulseNow');
+  plot.setAttribute('aria-label', `${t('glance.pulseLabel')} — ${label}`);
 }
 
 // Compact feed of the newest requests, fed by the compare=1 summary response.
@@ -3078,14 +3197,39 @@ function renderRecentRequests(items, loading = false) {
     const statusLabel = ok === 'ok' ? t('badge.success') : ok === 'fail' ? t('badge.fail') : t('detail.unknown');
     const tokens = Number(item.total_tokens || 0);
     const cost = item.cost_usd != null ? fmtCost(item.cost_usd) : '—';
-    return `<li class="recent-row" role="button" tabindex="0" data-id="${escapeHtml(item.id || '')}">
+    // A row that is still running (no known outcome yet, started within the
+    // last ten minutes) shows how long it has been running instead of the
+    // static relative stamp; the ticker in updateLiveElapsed advances it.
+    const started = Number(item.start_unix_ms) || (item.start_time ? Date.parse(item.start_time) : NaN);
+    const live = ok === 'unknown' && Number.isFinite(started) && Date.now() - started < 10 * 60000;
+    const elapsed = live ? Math.max(0, Date.now() - started) : 0;
+    return `<li class="recent-row${live ? ' is-live' : ''}" role="button" tabindex="0" data-id="${escapeHtml(item.id || '')}"${live ? ` data-started="${started}"` : ''}>
       <span class="recent-dot is-${ok}" title="${escapeHtml(statusLabel)}" role="img" aria-label="${escapeHtml(statusLabel)}"></span>
-      <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}</span></span>
-      <span class="recent-time" title="${escapeHtml(item.start_time || '')}">${escapeHtml(fmtRelativeTime(item.start_time))}</span>
+      <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}${live ? ` · <span class="recent-elapsed" data-elapsed>${escapeHtml(t('glance.elapsed').replace('{v}', fmtDuration(elapsed)))}</span>` : ''}</span></span>
+      <span class="recent-time" title="${escapeHtml(item.start_time || '')}">${live ? escapeHtml(fmtDuration(elapsed)) : escapeHtml(fmtRelativeTime(item.start_time))}</span>
       <span class="recent-tokens">${tokens > 0 ? escapeHtml(fmtTok(tokens)) : '—'}</span>
       <span class="recent-cost">${escapeHtml(cost)}</span>
     </li>`;
   }).join('');
+}
+
+// updateLiveElapsed advances the running-time text of live feed rows once a
+// second. It does not re-fetch: the rows already in the DOM carry their start
+// time, so the clock keeps moving even between the three-second polls.
+function updateLiveElapsed() {
+  const list = document.getElementById('recent-requests-list');
+  if (!list) return;
+  list.querySelectorAll('.recent-row.is-live[data-started]').forEach(row => {
+    const started = Number(row.dataset.started);
+    if (!Number.isFinite(started)) return;
+    const text = t('glance.elapsed').replace('{v}', fmtDuration(Math.max(0, Date.now() - started)));
+    const elapsed = row.querySelector?.('[data-elapsed]');
+    if (elapsed) elapsed.textContent = text;
+    const time = row.querySelector?.('.recent-time');
+    if (time) time.textContent = fmtDuration(Math.max(0, Date.now() - started));
+    // A request that has run past the live window falls back to the relative
+    // stamp on its next poll; the row itself is re-rendered then.
+  });
 }
 
 // openRecentRequest opens a row from the overview's recent feed. When the
@@ -8276,12 +8420,23 @@ const AnalyticsModule = {
       root.hidden = true;
       bars.innerHTML = '';
       if (note) note.textContent = '';
+      const totalEl = document.getElementById('daily-spend-total');
+      if (totalEl) totalEl.textContent = '';
       return;
     }
     root.hidden = false;
     const costs = items.map(p => Number(p.cost_usd || 0));
     const max = Math.max(...costs, 0);
     const emptyDays = costs.filter(c => c <= 0).length;
+    const totalEl = document.getElementById('daily-spend-total');
+    if (totalEl) {
+      const total = costs.reduce((sum, c) => sum + c, 0);
+      const unknown = items.reduce((sum, p) => sum + Number(p.unknown_cost_requests || 0), 0);
+      // Coverage first: a total that silently omits unknown-cost days would
+      // read as a complete bill.
+      const suffix = unknown > 0 ? ` · ${costCoverageNote({unknown_cost_requests: unknown})}` : '';
+      totalEl.textContent = total > 0 || unknown > 0 ? `${fmtAggregateCost({est_cost_usd: total, unknown_cost_requests: unknown})}${suffix}` : '';
+    }
     bars.innerHTML = items.map((point, index) => {
       const cost = costs[index];
       const pct = max > 0 ? Math.max(cost > 0 ? 3 : 0, cost / max * 100) : 0;

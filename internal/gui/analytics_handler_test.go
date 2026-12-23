@@ -247,6 +247,11 @@ func TestAnalyticsSummaryCompareReportsRecentRequests(t *testing.T) {
 	if response.Recent[0].TotalTokens != 12 || response.Recent[0].CostUSD == nil || *response.Recent[0].CostUSD != 0.25 {
 		t.Fatalf("recent entry lost its figures: %+v", response.Recent[0])
 	}
+	// The overview's pulse and live rows bucket on a numeric epoch, not a
+	// formatted timestamp, so the feed carries it alongside the ISO string.
+	if got, want := response.Recent[0].StartUnixMs, now.Add(-time.Hour).UnixMilli(); got != want {
+		t.Fatalf("recent start_unix_ms = %d, want %d", got, want)
+	}
 	// Scoped to a provider, the feed only carries that provider's rows.
 	other := httptest.NewRecorder()
 	NewAnalyticsHandler(db).Summary(other, httptest.NewRequest("GET", "/api/analytics/summary?days=7&compare=1&provider=cline-pass", nil))

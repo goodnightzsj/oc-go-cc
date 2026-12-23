@@ -263,7 +263,7 @@ async function checks() {
   assert.equal(get('provider-filter').value, 'opencode-go');
 
   // The rendered markup must put the rows in the tab order.
-  assert.match(appSource, /<li class="recent-row" role="button" tabindex="0"/, 'recent rows are in the tab order');
+  assert.match(appSource, /<li class="recent-row(?:\$\{[^}]*\})?" role="button" tabindex="0"/, 'recent rows are in the tab order');
   assert.match(appSource, /class="drill-row" tabindex="0"/, 'model details rows are in the tab order');
 }
 `+platformBehaviorRunScript)

@@ -106,6 +106,23 @@ func (h *AnalyticsHandler) Summary(w http.ResponseWriter, r *http.Request) {
 	}
 	window = window.ForProvider(provider)
 
+	// recent is answered before the windowed aggregate: it is a small
+	// index-backed query (8 rows) that the overview page shows beside the KPIs,
+	// and fetching it first lets the page draw the live feed before the wide
+	// scan finishes. The dashboard already polls this response every few
+	// seconds, so the feed rides on it instead of adding a fourth request.
+	var recent []recentEntry
+	if r.URL.Query().Get("compare") == "1" && !explicitRange && h.db != nil {
+		records, _, err := storage.NewRequests(h.db).Query(r.Context(), storage.RequestQuery{
+			Page: 1, PageSize: 8, Provider: provider, SortBy: "start_time", SortOrder: "desc",
+		})
+		if err != nil {
+			writeInternalError(w, "analytics unavailable", err)
+			return
+		}
+		recent = recentEntries(records)
+	}
+
 	// One scan answers all four; the store folds them from a single pass and
 	// caches it until the request table changes.
 	snapshot, err := h.store.Summary(r.Context(), window)
@@ -170,20 +187,8 @@ func (h *AnalyticsHandler) Summary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp["previous"] = previous
-		// recent: the newest requests as a compact feed for the overview page.
-		// A separate query on the same database handle (8 rows, index-backed)
-		// rather than a new endpoint: the dashboard already polls this response
-		// every few seconds, and one response avoids a fourth request on a page
-		// whose request count is pinned by tests.
-		if h.db != nil {
-			records, _, err := storage.NewRequests(h.db).Query(r.Context(), storage.RequestQuery{
-				Page: 1, PageSize: 8, Provider: provider, SortBy: "start_time", SortOrder: "desc",
-			})
-			if err != nil {
-				writeInternalError(w, "analytics unavailable", err)
-				return
-			}
-			resp["recent"] = recentEntries(records)
+		if recent != nil {
+			resp["recent"] = recent
 		}
 	}
 	h.writeJSON(w, resp)
@@ -202,6 +207,7 @@ type recentEntry struct {
 	Streaming    bool     `json:"streaming"`
 	DurationMs   int64    `json:"duration_ms"`
 	FirstByteMs  int64    `json:"first_byte_ms,omitempty"`
+	StartUnixMs  int64    `json:"start_unix_ms,omitempty"`
 	TotalTokens  int64    `json:"total_tokens"`
 	CostUSD      *float64 `json:"cost_usd,omitempty"`
 	ErrorMsg     string   `json:"error_msg,omitempty"`
@@ -220,6 +226,7 @@ func recentEntries(records []history.RequestRecord) []recentEntry {
 			Streaming:    rec.Streaming,
 			DurationMs:   rec.Duration.Milliseconds(),
 			FirstByteMs:  rec.FirstByte.Milliseconds(),
+			StartUnixMs:  rec.StartTime.UnixMilli(),
 			TotalTokens:  int64(rec.InputTokens + rec.OutputTokens + rec.CacheReadTokens + rec.CacheCreationTokens),
 			ErrorMsg:     rec.ErrorMsg,
 		}

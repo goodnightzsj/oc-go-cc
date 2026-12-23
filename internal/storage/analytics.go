@@ -596,12 +596,111 @@ func (a *Analytics) snapshot(ctx context.Context, window Window) (*AnalyticsSnap
 
 // TokenSummary returns aggregated token/request metrics for a resolved window.
 // Corrected rows remain included through usage_trusted semantics.
+//
+// Its own cache: the overview's compare=1 response asks for four windows
+// (today, last minute, retained, previous), and going through Summary() made
+// every one of them build or evict a full snapshot - breakdowns and trend
+// included - in a cache sized for the handful of ranges the Analytics tab
+// reads. The scan below answers the same question with one SUM.
 func (a *Analytics) TokenSummary(ctx context.Context, window Window) (*TokenSummary, error) {
-	snapshot, err := a.Summary(ctx, window)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := a.db.lockAggregate(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { <-a.db.aggregateLoad }()
+
+	revision, err := a.db.historyRevision(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return snapshot.Summary, nil
+	key := window.cacheKey()
+	if cached, ok := a.db.cachedTokenSummary(key, revision); ok {
+		return cached, nil
+	}
+	summary, err := a.queryTokenSummary(ctx, window)
+	if err != nil {
+		return nil, err
+	}
+	a.db.storeTokenSummary(key, revision, summary)
+	return summary, nil
+}
+
+// queryTokenSummary runs the same filtered scan the snapshot uses and keeps
+// only the window totals, without grouping by model or day. Every condition is
+// spelled exactly as in snapshot(): the shared outcome predicates carry bare
+// column names, and the snapshot query only resolves them because it selects
+// nothing by those names.
+func (a *Analytics) queryTokenSummary(ctx context.Context, window Window) (*TokenSummary, error) {
+	rows, err := a.db.DB().QueryContext(ctx, `
+		SELECT COUNT(*),
+		       COUNT(CASE WHEN `+observedOutcome+` AND r.success IN (0, 1) THEN 1 END),
+		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 0 THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(r.input_tokens), 0),
+		       COALESCE(SUM(r.output_tokens), 0),
+		       COALESCE(SUM(r.cache_read_tokens), 0),
+		       COALESCE(SUM(r.cache_creation_tokens), 0),
+		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 1 THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(r.cost_usd), 0),
+		       COUNT(r.cost_usd)
+		FROM requests r
+		WHERE julianday(r.start_time) >= julianday(?)
+		  AND julianday(r.start_time) < julianday(?)
+		  AND (julianday(r.start_time) >= julianday(?) OR r.usage_trusted = 1)
+		  AND (? = '' OR r.provider = ?)
+	`, window.requested.Format(time.RFC3339Nano), window.end.Format(time.RFC3339Nano),
+		window.trusted.Format(time.RFC3339Nano), window.provider, window.provider)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var b analyticBucket
+	if rows.Next() {
+		if err := rows.Scan(&b.requests, &b.known, &b.errors, &b.input, &b.output, &b.cacheRead, &b.cacheCreation,
+			&b.successes, &b.cost, &b.costRows); err != nil {
+			return nil, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &TokenSummary{
+		TotalRequests:       b.requests,
+		KnownRequests:       b.known,
+		ErrorRequests:       b.errors,
+		InputTokens:         b.input,
+		OutputTokens:        b.output,
+		CacheReadTokens:     b.cacheRead,
+		CacheCreationTokens: b.cacheCreation,
+		SuccessRate:         b.successRate(),
+		EstCostUSD:          b.cost,
+		UnknownCostRequests: b.requests - b.costRows,
+		PeriodStart:         window.trusted,
+		PeriodEnd:           window.end,
+	}, nil
+}
+
+// cachedTokenSummary and storeTokenSummary hold the lightweight window sums.
+// A handful of windows (today, last minute, retained, previous) are polled
+// every few seconds, so the map is bounded like the snapshot cache.
+func (d *Database) cachedTokenSummary(key, revision string) (*TokenSummary, bool) {
+	d.analyticsMu.Lock()
+	defer d.analyticsMu.Unlock()
+	if d.tokenSummaryRev != revision {
+		return nil, false
+	}
+	summary, ok := d.tokenSummaries[key]
+	return summary, ok
+}
+
+func (d *Database) storeTokenSummary(key, revision string, summary *TokenSummary) {
+	d.analyticsMu.Lock()
+	defer d.analyticsMu.Unlock()
+	if d.tokenSummaryRev != revision || len(d.tokenSummaries) >= analyticsCacheLimit {
+		d.tokenSummaries = make(map[string]*TokenSummary, analyticsCacheLimit)
+		d.tokenSummaryRev = revision
+	}
+	d.tokenSummaries[key] = summary
 }
 
 // ModelBreakdown returns usage stats per model for a resolved window.

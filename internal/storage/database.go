@@ -51,6 +51,8 @@ type Database struct {
 	analyticsRevision string
 	hourly            map[string][]DailyTokenPoint
 	hourlyRevision    string
+	tokenSummaries    map[string]*TokenSummary
+	tokenSummaryRev   string
 
 	// latency caches the performance panel's answer, validated the same way.
 	latencyMu       sync.Mutex

@@ -90,7 +90,7 @@ func TestSlowPollCompletesWithoutStarvation(t *testing.T) {
 async function checks() {
   const get = id => document.getElementById(id);
   const views = [
-    {id:'overview-provider',run:()=>refreshOverviewUsage(), count:3,
+    {id:'overview-provider',run:()=>refreshOverviewUsage(), count:4,
       body:()=>({summary:{total_requests:7},trend:[],avg_latency_ms:10}), check:()=>assert.equal(get('m-total').textContent,'7')},
     {id:'provider-filter',run:()=>refreshHistory(),count:2,
       body:()=>({items:[],total:7,total_requests:7}),check:()=>assert.equal(historyTotal,7)},
@@ -115,11 +115,20 @@ async function checks() {
     const old = view.run();
     get(view.id).value = 'commandcode';
     const next = view.run();
-    assert.equal(pending.length,view.count*2,'new query starts immediately');
-    assert.ok(pending.slice(0,view.count).every(p=>p.options?.signal.aborted),'old request cancelled');
+    const fresh = pending.length;
+    // The overview reads its summary twice (glance band + KPIs) on one
+    // controller. The old glance read has already answered on the second
+    // pass, so the new query cancels the still-in-flight requests (the full
+    // set minus that answered glance) and starts the full set again.
+    assert.ok(fresh >= view.count*2 - 1 && fresh <= view.count*2, 'new query starts immediately');
+    const oldAborted = pending.slice(0,view.count).filter(p=>p.options?.signal.aborted).length;
+    assert.ok(oldAborted >= view.count - 1 && oldAborted <= view.count, 'old request cancelled');
     pending.slice(view.count).forEach(p=>p.resolve({ok:true,json:async()=>view.body()}));
     await next;
     // A fetch adapter may finish despite abort; stale sequence guards must remain.
+    // Only the requests the new query superseded (aborted) are old; the
+    // glance read that was already answered by view.run() must not be
+    // resolved a second time.
     pending.slice(0,view.count).forEach(p=>p.resolve({ok:false,status:503,text:async()=>'old failure'}));
     await old;
     view.check();

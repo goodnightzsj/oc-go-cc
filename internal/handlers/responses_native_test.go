@@ -33,14 +33,17 @@ func TestResponsesChainKeepsNativeOnlyAndReplayOnSource(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			snapshot := *h.modelRouter.Config()
 			snapshot.CommandCode.APIKeys = tc.keys
-			got, err := h.responsesChain(core.RequestMetadata{ResponsesBody: []byte(`{}`), ResponsesBridgeError: tc.bridgeErr, ResponsesReplay: tc.replay, ResponsesSource: &snapshot}, tc.requested, chain)
+			got, _, err := h.responsesChain(core.RequestMetadata{ResponsesBody: []byte(`{}`), ResponsesBridgeError: tc.bridgeErr, ResponsesReplay: tc.replay, ResponsesSource: &snapshot}, tc.requested, chain)
 			if (err != nil) != (tc.want == nil) || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got=%+v err=%v want=%+v", got, err, tc.want)
 			}
 		})
 	}
-	got, err := h.responsesChain(core.RequestMetadata{ResponsesBody: []byte(`{}`), ResponsesReplay: true}, "alias", []config.ModelConfig{chat, primary, other})
+	got, dropped, err := h.responsesChain(core.RequestMetadata{ResponsesBody: []byte(`{}`), ResponsesReplay: true}, "alias", []config.ModelConfig{chat, primary, other})
 	if err != nil || !reflect.DeepEqual(got, []config.ModelConfig{chat}) {
 		t.Fatalf("summary bridge exposed source ID to native fallback: %+v err=%v", got, err)
+	}
+	if len(dropped) != 2 || dropped[0].Reason != "responses_replay" {
+		t.Fatalf("dropped = %+v, want the two native entries reported as responses_replay", dropped)
 	}
 }

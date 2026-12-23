@@ -27,7 +27,7 @@ func TestRequiredChannelBeforeCapacityFiltering(t *testing.T) {
 		if err := h.providerRegistry.Register(provider.NewClinePassProvider(config.NewAtomicConfig(cfg, ""), nil)); err != nil {
 			t.Fatal(err)
 		}
-		chain, _, err := h.buildModelChain(t.Context(), "", nil, 512, false, 32, false, false)
+		chain, _, _, err := h.buildModelChain(t.Context(), "", nil, 512, false, 32, false, false)
 		if pin {
 			var apiErr *client.APIError
 			if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity || len(chain) != 0 {

@@ -485,7 +485,7 @@ func (h *MessagesHandler) SetStatusStore(store *status.Store) { h.statusStore = 
 // It reads the first entry of the final chain, not the pre-filter primary:
 // capacity filtering can drop that primary, and the status line would then
 // name a model that never runs.
-func (h *MessagesHandler) publishStatus(requestID string, streaming bool, scenario router.Scenario, chain []config.ModelConfig, inputTokens int) {
+func (h *MessagesHandler) publishStatus(requestID string, streaming bool, scenario router.Scenario, chain []config.ModelConfig, inputTokens int, skipped []router.SkippedModel) {
 	if h.statusStore == nil || len(chain) == 0 {
 		return
 	}
@@ -498,6 +498,7 @@ func (h *MessagesHandler) publishStatus(requestID string, streaming bool, scenar
 		Request: status.RequestSnapshot{RequestID: requestID, Streaming: streaming},
 		Routing: status.RoutingSnapshot{Scenario: string(scenario), ModelID: primary.ModelID},
 		Context: status.ContextSnapshot{InputTokens: inputTokens, MaxTokens: primary.ContextWindow, Percent: percent},
+		Models:  status.ModelsSnapshot{SkippedFallbacks: skipped},
 	})
 }
 
@@ -705,7 +706,7 @@ func (h *MessagesHandler) HandleMessages(w http.ResponseWriter, r *http.Request)
 
 	// Route to appropriate model and build fallback chain.
 	facts := router.AnalyzeRequestFacts(routerMessages)
-	modelChain, routeResult, err := h.buildModelChain(r.Context(), anthropicReq.Model, routerMessages, tokenCount, isStreaming, anthropicReq.MaxTokens, facts.NeedsVision, needsTools)
+	modelChain, skippedByCapacity, routeResult, err := h.buildModelChain(r.Context(), anthropicReq.Model, routerMessages, tokenCount, isStreaming, anthropicReq.MaxTokens, facts.NeedsVision, needsTools)
 	if err != nil {
 		status := http.StatusInternalServerError
 		message := "routing failed"
@@ -728,14 +729,15 @@ func (h *MessagesHandler) HandleMessages(w http.ResponseWriter, r *http.Request)
 		metadata.ResponsesSource = h.modelRouter.Config()
 		r = r.WithContext(core.WithRequestMetadata(r.Context(), metadata))
 	}
-	modelChain, err = h.responsesChain(metadata, anthropicReq.Model, modelChain)
+	modelChain, skippedByResponses, err := h.responsesChain(metadata, anthropicReq.Model, modelChain)
 	if err != nil {
 		h.sendError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
 	// Re-publish after the Responses adapter may have replaced the chain, so
 	// the status line names the model this request will actually try first.
-	h.publishStatus(requestID, isStreaming, routeResult.Scenario, modelChain, tokenCount)
+	skipped := append(skippedByCapacity, skippedByResponses...)
+	h.publishStatus(requestID, isStreaming, routeResult.Scenario, modelChain, tokenCount, skipped)
 
 	// The normalized form exists only for the debug capture; providers consume
 	// the Anthropic request directly.
@@ -787,6 +789,9 @@ func (h *MessagesHandler) keepUsableFallbacks(fallbacks []config.ModelConfig) []
 	return out
 }
 
+// The third return value names the chain entries the capacity filter dropped
+// (context window, vision or tool support); publishStatus hands it to the
+// status line so a fallback that fired can be told apart from a silent skip.
 func (h *MessagesHandler) buildModelChain(
 	ctx context.Context,
 	requestedModel string,
@@ -796,7 +801,7 @@ func (h *MessagesHandler) buildModelChain(
 	requestedMaxTokens int,
 	needsVision bool,
 	needsTools bool,
-) ([]config.ModelConfig, router.RouteResult, error) {
+) ([]config.ModelConfig, []router.SkippedModel, router.RouteResult, error) {
 	var chain []config.ModelConfig
 	var result router.RouteResult
 
@@ -839,7 +844,7 @@ func (h *MessagesHandler) buildModelChain(
 		if ok {
 			scenarioResult, err := h.routeOnce(routerMessages, tokenCount, "", isStreaming)
 			if err != nil {
-				return overrideResult.GetModelChain(), overrideResult, err
+				return overrideResult.GetModelChain(), nil, overrideResult, err
 			}
 			chain = appendUniqueModels(overrideResult.GetModelChain(), scenarioResult.GetModelChain())
 			result = overrideResult
@@ -850,7 +855,7 @@ func (h *MessagesHandler) buildModelChain(
 		var err error
 		result, err = h.routeOnce(routerMessages, tokenCount, requestedModel, isStreaming)
 		if err != nil {
-			return nil, result, err
+			return nil, nil, result, err
 		}
 		chain = result.GetModelChain()
 	}
@@ -861,14 +866,14 @@ func (h *MessagesHandler) buildModelChain(
 		if prov, ok := h.providerRegistry.Get(client.Provider(chain[0])); ok {
 			if policy, ok := prov.(core.RoutePolicyValidator); ok {
 				if err := policy.ValidateRoute(); err != nil {
-					return nil, result, err
+					return nil, nil, result, err
 				}
 			}
 		}
 	}
 	decision, err := router.FilterByCapacity(chain, tokenCount, requestedMaxTokens, needsVision, needsTools)
 	if err != nil {
-		return nil, result, err
+		return nil, decision.Skipped, result, err
 	}
 
 	for _, s := range decision.Skipped {
@@ -883,11 +888,11 @@ func (h *MessagesHandler) buildModelChain(
 	// ones, so quota already paid for is spent first.
 	if active := h.modelRouter.ActiveSite(); active != "" {
 		if len(decision.Models) == 0 {
-			return nil, result, fmt.Errorf("%w: active site %q has no routing target for this request; configure a model for it or switch the site", router.ErrWithinSiteNoTarget, active)
+			return nil, decision.Skipped, result, fmt.Errorf("%w: active site %q has no routing target for this request; configure a model for it or switch the site", router.ErrWithinSiteNoTarget, active)
 		}
 		primary := decision.Models[0]
 		if client.Provider(primary) != active {
-			return nil, result, fmt.Errorf("%w: active site %q has no routing target for this request; the resolved primary belongs to %q", router.ErrWithinSiteNoTarget, active, client.Provider(primary))
+			return nil, decision.Skipped, result, fmt.Errorf("%w: active site %q has no routing target for this request; the resolved primary belongs to %q", router.ErrWithinSiteNoTarget, active, client.Provider(primary))
 		}
 		fallbacks := h.keepUsableFallbacks(decision.Models[1:])
 		crossCount, ordered := router.ClassifyChain(active, primary, fallbacks)
@@ -908,7 +913,7 @@ func (h *MessagesHandler) buildModelChain(
 		decision.Models = append([]config.ModelConfig{primary}, ordered...)
 	}
 
-	return h.modelRouter.ApplyPublishedReasoning(ctx, decision.Models), result, nil
+	return h.modelRouter.ApplyPublishedReasoning(ctx, decision.Models), decision.Skipped, result, nil
 }
 
 // routeOnce performs scenario-based routing, honoring the streaming-scenario-routing

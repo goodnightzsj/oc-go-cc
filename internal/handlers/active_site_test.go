@@ -68,7 +68,7 @@ func siteConfig(t *testing.T, active string) *config.Config {
 
 func chainFor(t *testing.T, handler *MessagesHandler, requested string) ([]config.ModelConfig, error) {
 	t.Helper()
-	chain, _, err := handler.buildModelChain(context.Background(), requested,
+	chain, _, _, err := handler.buildModelChain(context.Background(), requested,
 		[]router.MessageContent{{Role: "user", Content: "hi"}}, 100, false, 256, false, false)
 	return chain, err
 }
@@ -116,7 +116,7 @@ func TestActiveSitePublishedModelsRespectCapacity(t *testing.T) {
 				Provider: site.CommandCode, ModelID: "kimi-k2.6", MaxTokens: 8192, SupportsTools: boolPtr(false),
 			}
 			h := activeSiteHandler(t, cfg)
-			chain, _, err := h.buildModelChain(context.Background(), tc.requested,
+			chain, _, _, err := h.buildModelChain(context.Background(), tc.requested,
 				[]router.MessageContent{{Role: "user", Content: "hi"}}, tc.inputTokens, false, 64, tc.vision, tc.tools)
 			if tc.wantNoTargets {
 				if err == nil || len(chain) != 0 {
@@ -173,7 +173,7 @@ func TestPublishedModelRetainsSameTargetConfiguration(t *testing.T) {
 				cfg.ModelOverrides[requested] = model
 			}
 			h := activeSiteHandler(t, cfg)
-			chain, _, err := h.buildModelChain(context.Background(), requested,
+			chain, _, _, err := h.buildModelChain(context.Background(), requested,
 				[]router.MessageContent{{Role: "user", Content: "hi"}}, 100, false, 64, true, false)
 			if err != nil || len(chain) == 0 {
 				t.Fatalf("configured vision capability was lost: chain=%+v err=%v", chain, err)

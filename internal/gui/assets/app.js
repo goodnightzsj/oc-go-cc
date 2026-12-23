@@ -6144,7 +6144,10 @@ document.getElementById('history-page-size')?.addEventListener('change', event =
   if (![25, 50, 100].includes(nextSize)) return;
   historySize = nextSize;
   historyPage = 1;
-  refreshHistory();
+  // The select is also restored from the stored view state on boot (and can
+  // change while another tab shows); reading history then would query a tab
+  // nobody is looking at. The History tab's own load picks up the new size.
+  if (!document.hidden && activeTab === 'history') refreshHistory();
 });
 
 /* ── History column chooser ────────────────────────────────────── */

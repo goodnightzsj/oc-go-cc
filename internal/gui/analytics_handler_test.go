@@ -265,3 +265,47 @@ func TestAnalyticsSummaryCompareReportsRecentRequests(t *testing.T) {
 		t.Fatalf("provider filter leaked into recent: %+v", scoped.Recent)
 	}
 }
+
+// The overview's live pulse reads `activity` from the compare=1 response: a
+// per-minute histogram of the trailing half hour. It must be present there and
+// absent from a plain range summary, which never asked for the glance data.
+func TestAnalyticsSummaryCompareCarriesTheActivityHistogram(t *testing.T) {
+	db, err := storage.Open(storage.Config{DatabasePath: filepath.Join(t.TempDir(), "activity.db")})
+	if err != nil {
+		t.Fatalf("open storage: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := storage.NewRequests(db).Insert(history.RequestRecord{
+		ID: "recent", StartTime: time.Now().UTC(), Model: "m", Provider: "workbuddy", Success: true, OutcomeKnown: true,
+	}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	var response struct {
+		Activity []storage.MinuteActivity `json:"activity"`
+	}
+	rec := httptest.NewRecorder()
+	NewAnalyticsHandler(db).Summary(rec, httptest.NewRequest("GET", "/api/analytics/summary?days=7&compare=1", nil))
+	if rec.Code != 200 {
+		t.Fatalf("compare status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, item := range response.Activity {
+		total += item.Count
+	}
+	if total != 1 {
+		t.Fatalf("activity total = %d, want 1; activity=%+v", total, response.Activity)
+	}
+
+	plain := httptest.NewRecorder()
+	NewAnalyticsHandler(db).Summary(plain, httptest.NewRequest("GET", "/api/analytics/summary?days=7", nil))
+	var without map[string]any
+	if err := json.Unmarshal(plain.Body.Bytes(), &without); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := without["activity"]; ok {
+		t.Fatalf("a plain summary must not carry activity: %v", without["activity"])
+	}
+}

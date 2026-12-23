@@ -22,6 +22,9 @@ func TestHistoryPageSizeAndPerfTimeRangeHaveLocalizedLabels(t *testing.T) {
 	for _, marker := range []string{
 		`id="history-page-size" aria-label="Rows per page" data-i18n-aria-label="history.perPage"`,
 		`id="perf-time-range" aria-label="Time range filter" data-i18n-aria-label="filter.timeRange"`,
+		`id="fp-model" aria-label="Model" data-i18n-aria-label="fp.model"`,
+		`id="fp-rounds" aria-label="Rounds" data-i18n-aria-label="fp.rounds"`,
+		`id="history-date-popover" role="dialog" aria-label="Date range" data-i18n-aria-label="filter.dateRange"`,
 	} {
 		if !strings.Contains(string(page), marker) {
 			t.Errorf("index.html missing localized aria-label: %s", marker)

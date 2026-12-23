@@ -1681,12 +1681,15 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 .settings-save-bar { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 16px 0; border-top: 1px solid var(--ui-line); background: var(--ui-bg); }
 .settings-save-bar .save-status { flex-basis: 100%; margin: 0; text-align: left; }
 .settings-save-bar .save-status:empty { display: none; }
-.fallback-toolbar > div:first-child { display: grid; gap: 6px; }
 /* Two labelled controls side by side: the scenario (only when there is more
-   than one) and the platform, which is what narrows the model list. */
+   than one) and the platform, which is what narrows the model list. The rule
+   that used to stack the toolbar's first child (.fallback-toolbar >
+   div:first-child, a grid) out-specified this flex row, so the two fields
+   sat one above the other; the flex class now claims the same specificity
+   and the row lays out horizontally. */
 /* Chips, not full-width fields: two short values do not need half the row, and
    a stretched select reads as a text input waiting for long content. */
-.fallback-toolbar-fields { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.fallback-toolbar > .fallback-toolbar-fields { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .fallback-toolbar-fields > div { display: grid; gap: 4px; }
 .fallback-toolbar-fields > div[hidden] { display: none; }
 /* Same vocabulary as the Settings platform selectors: 12px sentence case,

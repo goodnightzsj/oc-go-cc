@@ -1677,6 +1677,11 @@ function toggleLanguage() {
   renderModelList(lastModelCounts);
   renderHistory();
   renderHistoryPager();
+  // The summary notes and breakdown rows carry translated text rendered by
+  // script (the token split, the unknown-cost coverage, the "unknown" label);
+  // data-i18n does not reach them, so a language switch redraws them here
+  // rather than waiting for the next poll to notice the language change.
+  if (lastHistorySummary) renderHistorySummary(lastHistorySummary);
   PerfModule.render();
   // Analytics charts and distributions carry inline strings; reload them
   // so they pick up the new language instead of keeping stale ones.

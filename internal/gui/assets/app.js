@@ -2380,7 +2380,13 @@ function activateTab(name) {
     tab.classList.toggle('active', tab === tabEl);
     tab.setAttribute('aria-current', tab === tabEl ? 'page' : 'false');
   });
-  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(c => {
+    c.classList.remove('active');
+    // display:none already hides the panel visually; aria-hidden keeps a
+    // screen reader from walking into the inactive tabs' controls, and it
+    // must be false (not absent) on the shown panel so a switch restores it.
+    c.setAttribute('aria-hidden', c === panel ? 'false' : 'true');
+  });
   tabEl.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
   panel.classList.add('active');
   const heading = document.getElementById('active-page-title');

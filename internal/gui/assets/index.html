@@ -58,7 +58,7 @@
   <main class="app-main" id="main-content" tabindex="-1">
 
   <!-- Overview Tab -->
-  <div class="tab-content flex-1 overflow-y-auto active" id="tab-overview">
+  <div class="tab-content flex-1 overflow-y-auto active" id="tab-overview" aria-hidden="false">
     <div class="page-shell overview-page">
     <div class="page-heading analytics-heading">
       <div><h1 data-i18n="overview.title">Dashboard</h1><p class="page-meta" data-i18n="overview.description">A clear view of traffic, cost and service health.</p></div>
@@ -157,7 +157,7 @@
   </div>
 
   <!-- History Tab -->
-  <div class="tab-content flex-1 overflow-y-auto" id="tab-history">
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-history" aria-hidden="true">
     <div class="page-shell history-page">
       <div class="page-heading">
         <div>
@@ -475,7 +475,7 @@
   </div>
 
   <!-- Performance Tab -->
-  <div class="tab-content flex-1 overflow-y-auto" id="tab-performance">
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-performance" aria-hidden="true">
     <div class="page-shell performance-page">
     <div class="page-heading"><div><h1 data-i18n="tab.performance">Performance</h1><p class="page-meta" data-i18n="perf.description">Compare measured latency and known outcomes across models.</p></div></div>
     <div class="page-toolbar analytics-controls">
@@ -522,7 +522,7 @@
   </div>
 
   <!-- Fallback Tab -->
-  <div class="tab-content flex-1 overflow-y-auto" id="tab-fallback">
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-fallback" aria-hidden="true">
     <div class="page-shell fallback-page">
       <div class="page-heading"><div><h1 data-i18n="tab.fallback">Fallback</h1><p class="page-meta" data-i18n="fallback.description">Set the model order for each routing scenario.</p></div></div>
       <div class="fallback-cross-platform">
@@ -578,7 +578,7 @@
   </div>
 
   <!-- Analytics Tab -->
-  <div class="tab-content flex-1 overflow-y-auto" id="tab-analytics">
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-analytics" aria-hidden="true">
     <div class="page-shell analytics-page">
       <div class="page-heading analytics-heading">
         <div>
@@ -703,7 +703,7 @@
   </div>
 
   <!-- Quota Tab -->
-  <div class="tab-content flex-1 overflow-y-auto" id="tab-quota">
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-quota" aria-hidden="true">
     <div class="page-shell quota-page">
       <div class="page-heading">
         <div>
@@ -814,7 +814,7 @@
   </div>
 
   <!-- Settings Tab -->
-  <div class="tab-content flex-1 overflow-y-auto" id="tab-settings">
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-settings" aria-hidden="true">
     <div class="page-shell settings-page">
     <div class="page-heading"><div><h1 data-i18n="tab.settings">Settings</h1><p class="page-meta settings-intro" data-i18n="setting.platformsHint">Configure each platform independently. Only changed fields are saved; masked credentials stay untouched.</p></div></div>
     <details class="settings-runtime">
@@ -1141,7 +1141,7 @@
   </div>
 
   <!-- Fingerprint Tab -->
-  <div class="tab-content flex-1 overflow-y-auto" id="tab-fingerprint">
+  <div class="tab-content flex-1 overflow-y-auto" id="tab-fingerprint" aria-hidden="true">
     <div class="page-shell fp-page">
       <div class="page-heading fp-heading">
         <div>

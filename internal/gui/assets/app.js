@@ -3279,9 +3279,14 @@ function renderRecentRequests(items, loading = false) {
     const started = Number(item.start_unix_ms) || (item.start_time ? Date.parse(item.start_time) : NaN);
     const live = ok === 'unknown' && Number.isFinite(started) && Date.now() - started < 10 * 60000;
     const elapsed = live ? Math.max(0, Date.now() - started) : 0;
+    // Same rule as the History row: a later candidate served this request.
+    const fellBack = ok !== 'unknown' && ((Number(item.attempt) || 1) > 1 || (Number(item.candidate_position) || 1) > 1);
+    const fallbackMark = fellBack
+      ? `<span class="recent-fallback" title="${escapeHtml(t('history.fallbackBadgeHint').replace('{a}', fallbackFacts(item)))}">${escapeHtml(t('history.fallbackBadge'))}</span>`
+      : '';
     return `<li class="recent-row${live ? ' is-live' : ''}" role="button" tabindex="0" data-id="${escapeHtml(item.id || '')}"${live ? ` data-started="${started}"` : ''}>
       <span class="recent-dot is-${ok}" title="${escapeHtml(statusLabel)}" role="img" aria-label="${escapeHtml(statusLabel)}"></span>
-      <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}</span></span>
+      <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}${fallbackMark}</span></span>
       <span class="recent-time${live ? ' is-live' : ''}" title="${escapeHtml(item.start_time || '')}">${live ? escapeHtml(t('glance.elapsed').replace('{v}', fmtDuration(elapsed))) : escapeHtml(fmtRelativeTime(item.start_time))}</span>
       <span class="recent-tokens">${tokens > 0 ? escapeHtml(fmtTok(tokens)) : '—'}</span>
       <span class="recent-cost">${escapeHtml(cost)}</span>

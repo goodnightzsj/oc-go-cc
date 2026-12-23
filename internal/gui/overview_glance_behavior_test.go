@@ -89,3 +89,27 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The recent feed uses the same fallback rule as the History row: a request
+// served by a later candidate carries the marker, and a primary one does not.
+func TestRecentFeedMarksFallbackAttempts(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const list = () => document.getElementById('recent-requests-list').innerHTML;
+  const now = Date.now();
+  renderRecentRequests([
+    {id:'p', start_time:new Date(now - 5000).toISOString(), start_unix_ms:now - 5000, provider:'workbuddy', model:'m', success:true, outcome_known:true, total_tokens:10, attempt:1, candidate_position:1},
+    {id:'f', start_time:new Date(now - 6000).toISOString(), start_unix_ms:now - 6000, provider:'workbuddy', model:'m', success:true, outcome_known:true, total_tokens:10, attempt:2, candidate_position:1},
+    {id:'c', start_time:new Date(now - 7000).toISOString(), start_unix_ms:now - 7000, provider:'workbuddy', model:'m', success:false, outcome_known:true, total_tokens:10, attempt:1, candidate_position:3},
+    {id:'u', start_time:new Date(now - 8000).toISOString(), start_unix_ms:now - 8000, provider:'workbuddy', model:'m', outcome_known:false},
+  ]);
+  const html = list();
+  const part = id => html.split('<li ').find(p => p.includes('data-id="' + id + '"'));
+  assert.ok(!part('p').includes('recent-fallback'), 'first candidate carries no mark');
+  assert.ok(part('f').includes('recent-fallback'), 'second execution is marked');
+  assert.ok(part('c').includes('recent-fallback'), 'later chain slot is marked');
+  assert.ok(!part('u').includes('recent-fallback'), 'unknown outcome is not marked');
+  assert.ok(part('f').includes(t('detail.attempt') + ' 2'), 'tooltip names the execution number');
+}
+`+platformBehaviorRunScript)
+}

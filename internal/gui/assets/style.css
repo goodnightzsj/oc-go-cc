@@ -2823,6 +2823,14 @@ kbd { font-family: var(--ui-mono, ui-monospace, monospace); }
 .recent-dot.is-fail { background: var(--ui-red); }
 .recent-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text); font-weight: 550; }
 .recent-provider { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-muted); }
+/* The fallback marker sits after the platform name on the same line; it is a
+   pill so it survives a long platform name ellipsized by the row above. */
+.recent-fallback {
+  display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-amber) 38%, transparent);
+  background: color-mix(in srgb, var(--ui-amber) 14%, transparent);
+  color: var(--ui-amber); font-size: 9.5px; line-height: 14px; vertical-align: 1px;
+}
 .recent-time { color: var(--ui-muted); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11px; }
 .recent-tokens { color: var(--ui-text); font-variant-numeric: tabular-nums; text-align: right; }
 .recent-cost { color: var(--ui-muted); font-variant-numeric: tabular-nums; text-align: right; min-width: 62px; }

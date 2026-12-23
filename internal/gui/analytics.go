@@ -221,6 +221,10 @@ type recentEntry struct {
 	TotalTokens  int64    `json:"total_tokens"`
 	CostUSD      *float64 `json:"cost_usd,omitempty"`
 	ErrorMsg     string   `json:"error_msg,omitempty"`
+	// Attempt and CandidatePosition drive the same fallback marker the
+	// History row shows: either above 1 means a later candidate served this.
+	Attempt           int `json:"attempt,omitempty"`
+	CandidatePosition int `json:"candidate_position,omitempty"`
 }
 
 func recentEntries(records []history.RequestRecord) []recentEntry {
@@ -239,6 +243,9 @@ func recentEntries(records []history.RequestRecord) []recentEntry {
 			StartUnixMs:  rec.StartTime.UnixMilli(),
 			TotalTokens:  int64(rec.InputTokens + rec.OutputTokens + rec.CacheReadTokens + rec.CacheCreationTokens),
 			ErrorMsg:     rec.ErrorMsg,
+
+			Attempt:           rec.Attempt,
+			CandidatePosition: rec.CandidatePosition,
 		}
 		if rec.CostKnown {
 			cost := rec.CostUSD

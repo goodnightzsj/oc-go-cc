@@ -65,7 +65,7 @@ See [docs/architecture.md](docs/architecture.md) for system design and request f
 
 `routatic-proxy start` runs the proxy and the browser dashboard at `http://127.0.0.1:3445`. The browser dashboard does not require CGO. Native tray integration is available only on macOS builds with CGO; it is distinct from the web dashboard.
 
-**Dashboard tabs:** Overview, History, Performance, Fallback, Usage Analytics, Usage & Billing, and Settings.
+**Dashboard tabs:** Overview, History, Performance, Fallback, Usage Analytics, Fingerprint, Usage & Billing, and Settings.
 
 Overview, History, Performance, and Usage Analytics have independent platform filters. Totals, trends, comparisons, and model rows use the selected scope. History CSV exports retain their initial filters even if the selection changes between pages.
 

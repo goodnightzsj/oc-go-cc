@@ -2457,6 +2457,8 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
    The header button aligns the same way so the heading sits over its figures. */
 .history-table thead th:nth-child(n+6), .perf-table thead th:nth-child(n+2):not(:last-child) { text-align: right; }
 .history-table tbody td:nth-child(n+6), .perf-table tbody td:nth-child(n+2):not(:last-child) { text-align: right; }
+/* Tabular figures so the right-aligned digits also line up vertically. */
+.history-table tbody td:nth-child(n+6), .perf-table tbody td:nth-child(n+2):not(:last-child) { font-variant-numeric: tabular-nums; }
 .history-table tbody td.empty-state, .perf-table tbody td.empty-state { text-align: center; }
 .history-table tbody td:nth-child(6) small, .history-table tbody td:nth-child(7) small { text-align: left; }
 /* The header buttons are inline-flex, so text-align cannot move them; margin

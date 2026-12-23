@@ -684,6 +684,7 @@ const TRANSLATIONS = {
     'status.saveFail': 'Save failed: ',
     'status.networkError': 'Network error, save failed',
     'status.count': ' entries',
+    'status.countOne': ' entry',
     'status.filtered': ' (filtered)',
     'badge.success': 'Success',
     'badge.fail': 'Fail',
@@ -1471,6 +1472,7 @@ const TRANSLATIONS = {
     'status.saveFail': '保存失败: ',
     'status.networkError': '网络错误，保存失败',
     'status.count': ' 条',
+    'status.countOne': ' 条',
     'status.filtered': '（已筛选）',
     'badge.success': '成功',
     'badge.fail': '失败',
@@ -3868,7 +3870,7 @@ function renderHistory() {
   if (staleTip) staleTip.style.display = 'none';
   const tbody = document.getElementById('history-tbody');
   document.getElementById('history-count').textContent =
-    historyTotal + t('status.count') + (historyHasFilters() ? t('status.filtered') : '');
+    historyTotal + t(historyTotal === 1 ? 'status.countOne' : 'status.count') + (historyHasFilters() ? t('status.filtered') : '');
 
   if (allHistory.length === 0) {
     tbody.innerHTML = '<tr><td colspan="10" class="empty-state">' + (historyHasFilters()

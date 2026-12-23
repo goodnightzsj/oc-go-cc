@@ -35,3 +35,20 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The History count line says "1 entry", not "1 entries".
+func TestHistoryCountUsesTheSingularForOneEntry(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  allHistory = [{id:'one', start_time:'2026-12-23T01:00:00Z', model:'m', provider:'workbuddy', success:true, outcome_known:true, details_known:true, duration_ms:5}];
+  historyTotal = 1;
+  renderHistory();
+  assert.equal(get('history-count').textContent, '1 ' + t('status.countOne').trim(), 'one entry is singular');
+  historyTotal = 2;
+  renderHistory();
+  assert.equal(get('history-count').textContent, '2 ' + t('status.count').trim(), 'two entries are plural');
+  for (const lang of ['en','zh']) { currentLang = lang; assert.notEqual(t('status.countOne'), 'status.countOne'); }
+}
+`+platformBehaviorRunScript)
+}

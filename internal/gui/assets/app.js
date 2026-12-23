@@ -527,6 +527,9 @@ const TRANSLATIONS = {
     'workbuddy.realm': 'Realm',
     'workbuddy.balance': 'Remaining credits',
     'workbuddy.ceiling': 'Credit ceiling',
+    'workbuddy.balanceBar': 'Remaining',
+    'workbuddy.overviewMetrics': 'Pool status',
+    'workbuddy.usageMetrics': 'Usage summary',
     'workbuddy.unlimited': 'Unlimited',
     'workbuddy.snapshotNote': 'Gateway balance snapshot, not a live balance query. Last background refresh: {time} · interval: {seconds}s. Missing or zero ceiling means unknown, not unlimited.',
     'workbuddy.noAccounts': 'No accounts in this gateway pool. Manage accounts in the upstream panel.',
@@ -1300,6 +1303,9 @@ const TRANSLATIONS = {
     'workbuddy.realm': '区域',
     'workbuddy.balance': '剩余积分',
     'workbuddy.ceiling': '积分总额度',
+    'workbuddy.balanceBar': '剩余比例',
+    'workbuddy.overviewMetrics': '账户池状态',
+    'workbuddy.usageMetrics': '用量概览',
     'workbuddy.unlimited': '不限量',
     'workbuddy.snapshotNote': '网关余额快照，非实时余额查询。最近后台刷新：{time} · 周期：{seconds} 秒。总额度缺失或为 0 表示未知，不表示不限量。',
     'workbuddy.noAccounts': '该网关账户池为空，请在上游面板管理账户。',
@@ -9674,20 +9680,27 @@ const QuotaModule = {
       const rows = (overview.accounts || []).map((entry, i) => {
         const unlimited = entry.credits_total === -1;
         const state = entry.disabled ? 'disabled' : entry.paused ? 'paused' : entry.cooling ? 'cooling' : entry.reserve_blocked ? 'reserve' : 'ready';
-        return `<tr><th scope="row">${t('workbuddy.account').replace('{n}', i + 1)}</th><td>${escapeHtml(entry.realm || '—')}</td><td>${t('workbuddy.' + state)}</td><td>${unlimited ? t('workbuddy.unlimited') : fmtDecimal(entry.credits)}</td><td>${unlimited ? t('workbuddy.unlimited') : entry.credits_total > 0 ? fmtDecimal(entry.credits_total) : '—'}</td></tr>`;
+        // Remaining credits against the ceiling as a bar: the raw numbers are
+        // in the columns beside it, so the bar only has to show the shape at a
+        // glance (which account is running low). An unknown or unlimited
+        // ceiling has no ratio to draw and renders an em dash instead.
+        const known = !unlimited && entry.credits_total > 0 && entry.credits != null;
+        const pct = known ? Math.max(0, Math.min(100, Number(entry.credits) / Number(entry.credits_total) * 100)) : null;
+        const bar = pct == null ? '' : `<span class="workbuddy-credit-bar" aria-hidden="true"><i${pct <= 25 ? ' class="is-low"' : ''} style="width:${pct.toFixed(1)}%"></i></span>`;
+        return `<tr><th scope="row">${t('workbuddy.account').replace('{n}', i + 1)}</th><td>${escapeHtml(entry.realm || '—')}</td><td>${t('workbuddy.' + state)}</td><td>${unlimited ? t('workbuddy.unlimited') : fmtDecimal(entry.credits)}</td><td>${unlimited ? t('workbuddy.unlimited') : entry.credits_total > 0 ? fmtDecimal(entry.credits_total) : '—'}</td><td>${bar}</td></tr>`;
       }).join('');
       const stamp = overview.balance_refreshed_at;
       const refreshed = stamp && !stamp.startsWith('0001-') ? `${fmtDate(stamp)} ${fmtTime(stamp)}` : '—';
-      pool = facts([['total','total'], ['healthy','healthy'], ['cooling','cooling'], ['disabled','disabled'], ['paused','paused'], ['in_flight_full','full']].map(([key, label]) => ['workbuddy.' + label, fmt(overview[key])]))
+      pool = `<h4>${t('workbuddy.overviewMetrics')}</h4>` + `<div class="metric-band metric-grid workbuddy-metrics">${[['total','total'], ['healthy','healthy'], ['cooling','cooling'], ['disabled','disabled'], ['paused','paused'], ['in_flight_full','full']].map(([key, label]) => `<div class="metric-cell"><div class="metric-label">${t('workbuddy.' + label)}</div><div class="metric-value">${fmt(overview[key])}</div></div>`).join('')}</div>`
         + `<p class="page-meta">${escapeHtml(t('workbuddy.snapshotNote').replace('{time}', refreshed).replace('{seconds}', fmt(overview.balance_refresh_sec)))}</p>`
-        + (rows ? table(['workbuddy.pool','workbuddy.realm','th.status','workbuddy.balance','workbuddy.ceiling'], rows) : `<p class="quota-notice">${t('workbuddy.noAccounts')}</p>`);
+        + (rows ? table(['workbuddy.pool','workbuddy.realm','th.status','workbuddy.balance','workbuddy.ceiling','workbuddy.balanceBar'], rows) : `<p class="quota-notice">${t('workbuddy.noAccounts')}</p>`);
     }
     const usage = data.usage;
     let usageHTML = error(data.usage_error || t('data.invalid'));
     if (usage) {
       const total = usage.totals;
       const metrics = [['workbuddy.attempts', fmt(total.requests)], ['workbuddy.errors', fmt(total.errors)], ['analytics.totalTokens', fmt(total.total_tokens)], ['workbuddy.credits', credits(total)]];
-      usageHTML = `<div class="metric-band metric-grid usage-metrics">${metrics.map(([label, value]) => `<div class="metric-cell"><div class="metric-label">${t(label)}</div><div class="metric-value">${value}</div></div>`).join('')}</div>`
+      usageHTML = `<h4>${t('workbuddy.usageMetrics')}</h4>` + `<div class="metric-band metric-grid workbuddy-metrics">${metrics.map(([label, value]) => `<div class="metric-cell"><div class="metric-label">${t(label)}</div><div class="metric-value">${value}</div></div>`).join('')}</div>`
         + `<p class="page-meta">${t('workbuddy.usageNote')}</p>`
         + facts([['workbuddy.prompt', fmt(total.prompt_tokens)], ['workbuddy.output', fmt(total.completion_tokens)], ['workbuddy.cache', `${fmt(total.cache_hit_tokens)} / ${fmt(total.cache_miss_tokens)}`], ['workbuddy.creditSamples', fmt(total.credit_samples)], ['workbuddy.latency', total.avg_latency_ms > 0 ? fmt(total.avg_latency_ms) : '—'], ['workbuddy.tps', total.avg_tokens_per_second > 0 ? fmtGenerationThroughput(total.avg_tokens_per_second) : '—']])
         + `<p class="page-meta">${t('workbuddy.creditNote')}</p>`;

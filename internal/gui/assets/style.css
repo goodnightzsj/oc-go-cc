@@ -814,12 +814,22 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .workbuddy-account .quota-figures { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); column-gap: 24px; }
 .workbuddy-account h3, .workbuddy-account h4 { margin: 12px 0 0; }
 .workbuddy-table { min-width: 640px; }
+.workbuddy-table th:nth-child(n+2), .workbuddy-table td:nth-child(n+2) { text-align: right; }
+.workbuddy-table th:first-child { text-align: left; }
 .workbuddy-account th[scope="row"] { min-width: 160px; overflow-wrap: anywhere; white-space: normal; }
 .workbuddy-hourly th[scope="row"] { white-space: nowrap; }
-.workbuddy-bars { grid-auto-columns: minmax(52px, 1fr); height: 140px; padding-bottom: 4px; }
-.workbuddy-bars .daily-bar { height: auto; }
+.workbuddy-bars { grid-auto-columns: minmax(52px, 1fr); height: auto; min-height: 140px; padding: 4px 0; }
+/* 140px of plot is the floor - the bar column is flex-column and the labels sit under the fill, so a fixed height let the panel's max-height clip the hour labels. */
+.workbuddy-bars .daily-bar-value, .workbuddy-bars .daily-bar-label { line-height: 1.3; }
+.workbuddy-bars .daily-bar { height: 100%; }
 .workbuddy-bars .daily-bar-fill { transition: none; min-height: 0; }
 .workbuddy-hourly summary { cursor: pointer; padding: 12px 0; }
+.workbuddy-metrics { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.workbuddy-metrics .metric-cell { min-height: 64px; padding: 10px 14px; }
+.workbuddy-metrics .metric-value { font-size: 20px; }
+.workbuddy-credit-bar { display: inline-block; width: 120px; height: 6px; border-radius: 3px; background: var(--ui-surface-raised); overflow: hidden; vertical-align: middle; }
+.workbuddy-credit-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ui-indigo); }
+.workbuddy-credit-bar i.is-low { background: var(--ui-amber); }
 .workbuddy-hourly summary:focus-visible { outline: 2px solid var(--ui-indigo); outline-offset: 2px; }
 @media (max-width: 560px) {
   .daily-bars { gap: 2px; }
@@ -2441,6 +2451,16 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
   color: var(--ui-muted); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase;
   padding: 9px 10px !important;
 }
+/* Numeric columns read as columns only when their digits share a right edge.
+   The header button aligns the same way so the heading sits over its figures. */
+.history-table thead th:nth-child(n+6), .perf-table thead th:nth-child(n+2):not(:last-child) { text-align: right; }
+.history-table tbody td:nth-child(n+6), .perf-table tbody td:nth-child(n+2):not(:last-child) { text-align: right; }
+.history-table tbody td.empty-state, .perf-table tbody td.empty-state { text-align: center; }
+.history-table tbody td:nth-child(6) small, .history-table tbody td:nth-child(7) small { text-align: left; }
+/* The header buttons are inline-flex, so text-align cannot move them; margin
+   does. Left-aligned columns keep their natural inline start. */
+.history-table thead th:nth-child(n+6) .sort-button,
+.perf-table thead th:nth-child(n+2):not(:last-child) .sort-button { margin-left: auto; }
 .history-table tbody td, .perf-table tbody td { padding: 9px 10px; border-bottom: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent); vertical-align: middle; }
 .history-table tbody tr:hover td, .perf-table tbody tr:hover td { background: var(--ui-surface-raised); }
 .history-table tbody tr:last-child td, .perf-table tbody tr:last-child td { border-bottom: 0; }

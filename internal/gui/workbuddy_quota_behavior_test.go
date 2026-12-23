@@ -56,6 +56,13 @@ async function checks() {
   assert.ok(html.includes('2026-10-24 11:00') && html.includes('2026-10-24 13:00') && !html.includes('2026-10-24 12:00'),'hour buckets retain gateway calendar time without filling gaps');
   assert.ok(html.includes('height:0px') && html.includes('<details'),'zero bar and accessible hourly table');
   assert.ok(html.includes(t('workbuddy.creditNote')) && html.includes(t('workbuddy.usageNote')));
+  // The pool table draws a remaining-credit bar only for a finite, known
+  // ceiling: credits 0 of 200 is a real zero ratio, the unlimited sentinel and
+  // the unknown ceiling have no ratio and render an empty cell.
+  assert.equal((html.match(/class="workbuddy-credit-bar"/g) || []).length, 1, 'one bar for the one finite account');
+  assert.ok(html.includes('width:0.0%'), 'a zero balance draws an empty-width bar');
+  assert.ok(html.includes('class="is-low"'), 'a zero remaining balance sits in the low-credit band');
+  assert.ok(html.includes(t('workbuddy.overviewMetrics')) && html.includes(t('workbuddy.usageMetrics')), 'both pool and usage bands are headed');
   assert.ok(page.includes('id="quota-workbuddy" hidden aria-live="polite"'));
 
   view = {...makeView(),status:'partial',accounts:[{key_hint:'masked-WB01',workbuddy:{overview:report.overview,usage_error:'HTTP 501 <missing>'}}]};

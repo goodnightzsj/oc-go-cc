@@ -309,6 +309,19 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
 .detail-row:last-child { border-bottom: none; }
 .detail-label { color: var(--ui-muted); font-size: 12px; }
 .detail-value { max-width: 68%; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* The ID + copy pair: the button sits right of the identifier and is invisible
+   until hover/focus so the row still reads as one value. */
+.detail-id { font-family: var(--ui-mono, ui-monospace, monospace); font-size: 11px; }
+.detail-copy {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  width: 22px; height: 22px; margin-left: 6px; padding: 0;
+  border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--ui-muted); cursor: pointer; opacity: .55;
+  transition: opacity .15s ease, color .15s ease, background .15s ease;
+}
+.detail-row:hover .detail-copy, .detail-copy:focus-visible { opacity: 1; }
+.detail-copy:hover { color: var(--ui-text); background: var(--ui-surface-raised); border-color: var(--ui-line); }
+.detail-copy:focus-visible { outline: none; box-shadow: var(--ui-focus-ring); }
 
 /* ── Model List (JS template literals) ────────────────────── */
 .model-row { display: flex; align-items: center; gap: 10px; }

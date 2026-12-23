@@ -425,6 +425,9 @@ const TRANSLATIONS = {
     'detail.attemptHint': 'Execution order within this downstream request. Health and circuit skips do not count; key selection failures do. This is not the HTTP send count.',
     'history.fallbackBadge': 'Fallback',
     'history.fallbackBadgeHint': 'Served after the first candidate ({a}). Health or circuit skips do not count as an attempt.',
+    'detail.copy': 'Copy',
+    'detail.copied': 'Copied',
+    'detail.copyFailed': 'Copy failed',
     'detail.candidatePosition': 'Candidate position',
     'detail.candidatePositionHint': 'Position after routing and capacity filtering, before health or circuit skips. Missing for older records.',
     'detail.inputTokens': 'Input (raw)',
@@ -1205,6 +1208,9 @@ const TRANSLATIONS = {
     'detail.attemptHint': '本次下游请求内的实际执行顺序。健康检查或熔断跳过不计，key 选择失败计入；不等于 HTTP 发送次数。',
     'history.fallbackBadge': '降级',
     'history.fallbackBadgeHint': '由首个候选之外的模型应答（{a}）。健康检查或熔断跳过不计入执行次数。',
+    'detail.copy': '复制',
+    'detail.copied': '已复制',
+    'detail.copyFailed': '复制失败',
     'detail.candidatePosition': '候选位置',
     'detail.candidatePositionHint': '路由和容量筛选后、健康检查或熔断跳过前的链中位置。旧记录可能未记录。',
     'detail.inputTokens': '输入（原始）',
@@ -6171,6 +6177,26 @@ const modal = document.getElementById('history-modal');
 const modalBody = document.getElementById('modal-body');
 const modalClose = document.getElementById('modal-close');
 let modalReturnFocus = null;
+// Delegated once: the dialog body is replaced on every open, and a listener
+// attached inside showHistoryDetail would stack one copy per open.
+modalBody.addEventListener('click', async event => {
+  const button = event.target?.closest?.('[data-copy]');
+  if (!button) return;
+  try {
+    await navigator.clipboard.writeText(button.dataset.copy || '');
+    toast(t('detail.copied'), 'success');
+  } catch (_) {
+    toast(t('detail.copyFailed'), 'error');
+  }
+});
+
+// copyableId renders an identifier with a copy button: it is the value a
+// reader quotes back when reporting a request, and selecting a UUID out of a
+// dialog by hand is the slow way to get it.
+function copyableId(value) {
+  if (!value) return '—';
+  return `<code class="detail-id">${escapeHtml(value)}</code><button type="button" class="detail-copy" data-copy="${escapeHtml(value)}" aria-label="${escapeHtml(t('detail.copy'))}" title="${escapeHtml(t('detail.copy'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
+}
 
 function showHistoryDetail(record) {
   modal.querySelector('.modal-footer')?.remove();
@@ -6204,8 +6230,8 @@ function showHistoryDetail(record) {
       <div class="detail-token"><span>${t('detail.outputTokens')}</span><strong>${tokenValue(record.output_tokens)}</strong></div>
     </div>
     <div class="detail-metadata">
-      <div class="detail-row"><span class="detail-label">${t('detail.requestId')}</span><span class="detail-value">${escapeHtml(record.request_id || '—')}</span></div>
-      <div class="detail-row"><span class="detail-label">${t('detail.recordId')}</span><span class="detail-value">${escapeHtml(record.id || '—')}</span></div>
+      <div class="detail-row"><span class="detail-label">${t('detail.requestId')}</span><span class="detail-value">${copyableId(record.request_id)}</span></div>
+      <div class="detail-row"><span class="detail-label">${t('detail.recordId')}</span><span class="detail-value">${copyableId(record.id)}</span></div>
       <div class="detail-row"><span class="detail-label">${t('history.costSource')}</span><span class="detail-value">${costSourceLabel(record.cost_source)}</span></div>
       <div class="detail-row"><span class="detail-label">${t('detail.billingWindow')}</span><span class="detail-value">${billingWindowLabel(record)}</span></div>
       <div class="detail-row"><span class="detail-label">${t('detail.requestType')}</span><span class="detail-value">${outcomeKnown ? t(record.streaming ? 'detail.streaming' : 'detail.nonStreaming') : t('detail.unavailable')}</span></div>

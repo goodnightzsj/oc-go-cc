@@ -3227,8 +3227,8 @@ function renderRecentRequests(items, loading = false) {
     const elapsed = live ? Math.max(0, Date.now() - started) : 0;
     return `<li class="recent-row${live ? ' is-live' : ''}" role="button" tabindex="0" data-id="${escapeHtml(item.id || '')}"${live ? ` data-started="${started}"` : ''}>
       <span class="recent-dot is-${ok}" title="${escapeHtml(statusLabel)}" role="img" aria-label="${escapeHtml(statusLabel)}"></span>
-      <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}${live ? ` · <span class="recent-elapsed" data-elapsed>${escapeHtml(t('glance.elapsed').replace('{v}', fmtDuration(elapsed)))}</span>` : ''}</span></span>
-      <span class="recent-time" title="${escapeHtml(item.start_time || '')}">${live ? escapeHtml(fmtDuration(elapsed)) : escapeHtml(fmtRelativeTime(item.start_time))}</span>
+      <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}</span></span>
+      <span class="recent-time${live ? ' is-live' : ''}" title="${escapeHtml(item.start_time || '')}">${live ? escapeHtml(t('glance.elapsed').replace('{v}', fmtDuration(elapsed))) : escapeHtml(fmtRelativeTime(item.start_time))}</span>
       <span class="recent-tokens">${tokens > 0 ? escapeHtml(fmtTok(tokens)) : '—'}</span>
       <span class="recent-cost">${escapeHtml(cost)}</span>
     </li>`;
@@ -3244,11 +3244,8 @@ function updateLiveElapsed() {
   list.querySelectorAll('.recent-row.is-live[data-started]').forEach(row => {
     const started = Number(row.dataset.started);
     if (!Number.isFinite(started)) return;
-    const text = t('glance.elapsed').replace('{v}', fmtDuration(Math.max(0, Date.now() - started)));
-    const elapsed = row.querySelector?.('[data-elapsed]');
-    if (elapsed) elapsed.textContent = text;
     const time = row.querySelector?.('.recent-time');
-    if (time) time.textContent = fmtDuration(Math.max(0, Date.now() - started));
+    if (time) time.textContent = t('glance.elapsed').replace('{v}', fmtDuration(Math.max(0, Date.now() - started)));
     // A request that has run past the live window falls back to the relative
     // stamp on its next poll; the row itself is re-rendered then.
   });

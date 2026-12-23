@@ -2707,6 +2707,11 @@ details.settings-runtime[open] > summary::before { transform: rotate(90deg); }
 .analytics-section > .section-heading .section-meta { margin-left: auto; }
 .analytics-section > .section-heading .metric-segment,
 .analytics-section > .section-heading .btn { margin-left: auto; }
+/* The local-ledger heading pairs a date-range label with its select and a
+   button; push the control group right and keep it on one row until the wrap
+   breakpoint, instead of letting the label drop to its own line. */
+#quota-local > .section-heading .analytics-controls { margin-left: auto; justify-content: flex-end; flex-wrap: nowrap; }
+#quota-local > .section-heading .analytics-controls label { white-space: nowrap; color: var(--ui-muted); font-size: 12px; }
 
 /* Page heading: small accent rule under the title */
 .page-heading h1::after {

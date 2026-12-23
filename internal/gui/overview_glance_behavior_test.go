@@ -37,15 +37,17 @@ async function checks() {
   const list = get('recent-requests-list').innerHTML;
   assert.ok(list.includes('recent-row is-live'), 'an unknown-outcome row is live');
   assert.ok(list.includes('data-started="' + (now - 12*1000) + '"'));
-  const row = {dataset:{started:String(now - 12*1000)}, querySelector: sel => sel === '[data-elapsed]' ? elapsed : sel === '.recent-time' ? time : null};
-  const elapsed = {textContent:''}, time = {textContent:''};
+  // The running time appears once, in the time column of the row; the
+  // ticker advances that cell without a poll.
+  const row = {dataset:{started:String(now - 12*1000)}, querySelector: sel => sel === '.recent-time' ? time : null};
+  const time = {textContent:''};
   const oldQuery = get('recent-requests-list').querySelectorAll;
   get('recent-requests-list').querySelectorAll = sel => sel.includes('.recent-row.is-live') ? [row] : [];
   Date.now = () => now + 3000;
   updateLiveElapsed();
   get('recent-requests-list').querySelectorAll = oldQuery;
-  assert.ok(elapsed.textContent.includes('15'), 'ticker advanced the elapsed text: ' + elapsed.textContent);
   assert.ok(time.textContent.includes('15'), 'ticker advanced the time cell: ' + time.textContent);
+  assert.equal((list.match(/recent-elapsed/g) || []).length, 0, 'no second elapsed span beside the time column');
 }
 `+platformBehaviorRunScript)
 }

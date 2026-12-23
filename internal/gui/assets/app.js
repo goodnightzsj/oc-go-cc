@@ -2261,7 +2261,7 @@ const PerfModule = {
       const latency = value => row.count > 0 ? escapeHtml(fmtDuration(value)) : '—';
       const level = successLevel(successRate);
       return `
-        <tr data-provider="${escapeHtml(row.provider || '')}">
+        <tr data-provider="${escapeHtml(row.provider || '')}" data-model="${escapeHtml(row.model || '')}" class="drill-row" tabindex="0" title="${escapeHtml(t('overview.drillHint'))}">
           <td class="perf-model">${escapeHtml(row.model)}<br><small>${escapeHtml(providerLabel(row.provider))}</small></td>
           <td>${fmt(row.count)}</td>
           <td class="${successLevel(successRate).text}">${successRate == null ? '—' : successRate + '%'}</td>
@@ -8304,7 +8304,7 @@ const AnalyticsModule = {
         if (row) viewDistributionHistory(row.dataset.provider || '', row.dataset.model || '');
       });
     }
-    for (const id of ['analytics-model-tbody', 'quota-local-model-tbody']) {
+    for (const id of ['analytics-model-tbody', 'quota-local-model-tbody', 'perf-tbody']) {
       const drill = event => {
         const row = event.target.closest?.('.drill-row');
         if (row) viewDistributionHistory(row.dataset.provider || '', row.dataset.model || '');

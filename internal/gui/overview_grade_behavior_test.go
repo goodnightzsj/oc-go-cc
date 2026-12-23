@@ -261,6 +261,10 @@ async function checks() {
   assert.equal(press('quota-local-model-tbody', drill, ' '), true, 'Space on a ledger row is handled');
   assert.equal(get('model-filter').value, 'qwen3.6-plus', 'Space on a ledger row filters history');
   assert.equal(get('provider-filter').value, 'opencode-go');
+  get('model-filter').value = '';
+  assert.equal(press('perf-tbody', drill, 'Enter'), true, 'Enter on a Performance row is handled');
+  assert.equal(get('model-filter').value, 'qwen3.6-plus', 'Enter on a Performance row filters history');
+  assert.equal(get('provider-filter').value, 'opencode-go');
 
   // The rendered markup must put the rows in the tab order.
   assert.match(appSource, /<li class="recent-row(?:\$\{[^}]*\})?" role="button" tabindex="0"/, 'recent rows are in the tab order');

@@ -170,8 +170,9 @@ input:checked + .toggle-slider::before { transform: translateX(18px); }
 /* ── Sort ─────────────────────────────────────────────────── */
 .sortable { cursor: pointer; user-select: none; }
 .sortable:hover { color: var(--ui-text); }
+/* One glyph (the up-down arrow) in every state; the active header gets a
+   separate single-direction marker via ::after when a direction is set. */
 .sort-icon { display: inline-block; margin-left: 4px; opacity: 0.4; }
-.sortable.asc .sort-icon, .sortable.desc .sort-icon { opacity: 1; color: var(--ui-indigo); }
 
 /* ── Save Status ──────────────────────────────────────────── */
 .save-status { margin-top: 10px; font-size: 12px; text-align: center; }
@@ -2471,12 +2472,13 @@ details > summary { padding: 12px 0; color: var(--ui-text); font-weight: 600; cu
 
 .perf-table .sort-icon { opacity: .45; }
 .history-table .sort-icon { opacity: .45; }
-/* The sort icon is one glyph (↕) in every state; rotate it into an arrow so
-   the active direction is readable, not just the active column. The same rule
-   serves History and Performance because both mark the header with aria-sort. */
-th[aria-sort="ascending"] .sort-icon, th[aria-sort="descending"] .sort-icon { opacity: 1; color: var(--ui-indigo); }
-th[aria-sort="ascending"] .sort-icon { display: inline-block; transform: rotate(180deg); }
-th[aria-sort="descending"] .sort-icon { display: inline-block; }
+/* The sort icon is one glyph (↕) in every state; the active header swaps it
+   for a single direction arrow so the direction is readable, not just the
+   active column. The same rule serves History and Performance because both
+   mark the header with aria-sort. */
+th[aria-sort="ascending"] .sort-icon, th[aria-sort="descending"] .sort-icon { display: none; }
+th[aria-sort="ascending"] .sort-button::after { content: "\2191"; margin-left: 4px; color: var(--ui-indigo); }
+th[aria-sort="descending"] .sort-button::after { content: "\2193"; margin-left: 4px; color: var(--ui-indigo); }
 
 /* ── Filter bars ───────────────────────────────────────────────── */
 .history-filter-band {

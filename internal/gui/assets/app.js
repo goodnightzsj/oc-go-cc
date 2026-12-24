@@ -3380,15 +3380,19 @@ function renderRecentRequests(items, loading = false) {
     // A row that is still running (no known outcome yet, started within the
     // last ten minutes) shows how long it has been running instead of the
     // static relative stamp; the ticker in updateLiveElapsed advances it.
+    // Every row with a start time carries data-started so the ticker can also
+    // age settled rows' relative stamps ("1 minute ago" -> "2 minutes ago")
+    // without rewriting the list.
     const started = Number(item.start_unix_ms) || (item.start_time ? Date.parse(item.start_time) : NaN);
     const live = ok === 'unknown' && Number.isFinite(started) && Date.now() - started < 10 * 60000;
     const elapsed = live ? Math.max(0, Date.now() - started) : 0;
+    const stamp = Number.isFinite(started) ? ` data-started="${started}"` : '';
     // Same rule as the History row: a later candidate served this request.
     const fellBack = ok !== 'unknown' && ((Number(item.attempt) || 1) > 1 || (Number(item.candidate_position) || 1) > 1);
     const fallbackMark = fellBack
       ? `<span class="recent-fallback" title="${escapeHtml(t('history.fallbackBadgeHint').replace('{a}', fallbackFacts(item)))}">${escapeHtml(t('history.fallbackBadge'))}</span>`
       : '';
-    return `<li class="recent-row${live ? ' is-live' : ''}" role="button" tabindex="0" data-id="${escapeHtml(item.id || '')}"${live ? ` data-started="${started}"` : ''}>
+    return `<li class="recent-row${live ? ' is-live' : ''}" role="button" tabindex="0" data-id="${escapeHtml(item.id || '')}"${stamp}>
       <span class="recent-dot is-${ok}" title="${escapeHtml(statusLabel)}" role="img" aria-label="${escapeHtml(statusLabel)}"></span>
       <span class="recent-main"><span class="recent-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span><span class="recent-provider">${escapeHtml(providerLabel(provider))}${fallbackMark}</span></span>
       <span class="recent-time${live ? ' is-live' : ''}" title="${escapeHtml(item.start_time || '')}">${live ? escapeHtml(t('glance.elapsed').replace('{v}', fmtDuration(elapsed))) : escapeHtml(fmtRelativeTime(item.start_time))}</span>
@@ -3409,13 +3413,20 @@ function renderRecentRequests(items, loading = false) {
 function updateLiveElapsed() {
   const list = document.getElementById('recent-requests-list');
   if (!list) return;
-  list.querySelectorAll('.recent-row.is-live[data-started]').forEach(row => {
+  const now = Date.now();
+  list.querySelectorAll('.recent-row[data-started]').forEach(row => {
     const started = Number(row.dataset.started);
     if (!Number.isFinite(started)) return;
     const time = row.querySelector?.('.recent-time');
-    if (time) time.textContent = t('glance.elapsed').replace('{v}', fmtDuration(Math.max(0, Date.now() - started)));
-    // A request that has run past the live window falls back to the relative
-    // stamp on its next poll; the row itself is re-rendered then.
+    if (!time) return;
+    // A live row counts up; a settled row's relative stamp ages ("just now"
+    // becomes "1 minute ago") and used to stay frozen at its first value until
+    // the poll's next real change. A row that ran past the live window falls
+    // back to the relative stamp; the row itself is re-rendered on next poll.
+    const text = row.classList.contains('is-live')
+      ? t('glance.elapsed').replace('{v}', fmtDuration(Math.max(0, now - started)))
+      : fmtRelativeTime(new Date(started).toISOString());
+    if (time.textContent !== text) time.textContent = text;
   });
 }
 
@@ -3442,11 +3453,12 @@ function renderModelList(counts) {
   const list = document.getElementById('model-list');
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   if (entries.length === 0) {
-    list.innerHTML = '<div class="empty-state">' + t('empty.noData') + '</div>';
+    const emptyHtml = '<div class="empty-state">' + t('empty.noData') + '</div>';
+    if (list.innerHTML !== emptyHtml) list.innerHTML = emptyHtml;
     return;
   }
   const max = entries[0][1];
-  list.innerHTML = entries.slice(0, 10).map(([model, count]) => `
+  const rowsHtml = entries.slice(0, 10).map(([model, count]) => `
     <div class="model-row">
       <div class="model-name" title="${escapeHtml(model)}">${escapeHtml(model)}</div>
       <div class="model-bar-wrap">
@@ -3455,6 +3467,8 @@ function renderModelList(counts) {
       <div class="model-count">${count}</div>
     </div>
   `).join('');
+  // Polled every 3s with the same counts; only write when the markup changed.
+  if (list.innerHTML !== rowsHtml) list.innerHTML = rowsHtml;
 }
 
 /* ── /api/history ──────────────────────────────────────────────── */

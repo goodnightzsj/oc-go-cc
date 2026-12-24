@@ -43,15 +43,30 @@ async function checks() {
   assert.ok(list.includes('data-started="' + (now - 12*1000) + '"'));
   // The running time appears once, in the time column of the row; the
   // ticker advances that cell without a poll.
-  const row = {dataset:{started:String(now - 12*1000)}, querySelector: sel => sel === '.recent-time' ? time : null};
+  const row = {dataset:{started:String(now - 12*1000)}, classList:{contains: name => name === 'is-live'}, querySelector: sel => sel === '.recent-time' ? time : null};
   const time = {textContent:''};
   const oldQuery = get('recent-requests-list').querySelectorAll;
-  get('recent-requests-list').querySelectorAll = sel => sel.includes('.recent-row.is-live') ? [row] : [];
+  get('recent-requests-list').querySelectorAll = sel => sel.includes('.recent-row') ? [row] : [];
   Date.now = () => now + 3000;
   updateLiveElapsed();
   get('recent-requests-list').querySelectorAll = oldQuery;
   assert.ok(time.textContent.includes('15'), 'ticker advanced the time cell: ' + time.textContent);
   assert.equal((list.match(/recent-elapsed/g) || []).length, 0, 'no second elapsed span beside the time column');
+  // A settled row's relative stamp ages through the same ticker; the rows
+  // themselves are not rewritten by a poll whose data did not change.
+  Date.now = () => now;
+  const before = fmtRelativeTime(new Date(now - 50*1000).toISOString());
+  const settled = {dataset:{started:String(now - 50*1000)}, classList:{contains: () => false}, querySelector: sel => sel === '.recent-time' ? settledTime : null};
+  const settledTime = {textContent: before};
+  const oldQuery2 = get('recent-requests-list').querySelectorAll;
+  get('recent-requests-list').querySelectorAll = sel => sel.includes('.recent-row') ? [settled] : [];
+  Date.now = () => now + 120000;
+  updateLiveElapsed();
+  get('recent-requests-list').querySelectorAll = oldQuery2;
+  // The ticker formats from the stored start time at the new clock; the
+  // assertion pins the exact stamp so a missing update cannot pass silently.
+  assert.equal(settledTime.textContent, fmtRelativeTime(new Date(now - 50*1000).toISOString()), 'settled stamp is the relative time at the advanced clock');
+  assert.ok(settledTime.textContent !== before, 'settled stamp actually moved');
 }
 `+platformBehaviorRunScript)
 }

@@ -96,3 +96,26 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The model-count list is rebuilt from the 3s metrics poll; an identical
+// count map must not rewrite it.
+func TestModelListSkipsIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const list = document.getElementById('model-list');
+  renderModelList({ 'm1': 10, 'm2': 3 });
+  let writes = 0;
+  let html = list.innerHTML;
+  Object.defineProperty(list, 'innerHTML', {configurable: true, get: () => html, set: v => { writes++; html = String(v); }});
+  renderModelList({ 'm1': 10, 'm2': 3 });
+  renderModelList({ 'm2': 3, 'm1': 10 });
+  assert.equal(writes, 0, 'an identical model list must not rewrite the rows');
+  renderModelList({ 'm1': 11, 'm2': 3 });
+  assert.equal(writes, 1, 'a changed count rewrites the rows');
+  renderModelList({});
+  const afterEmpty = writes;
+  renderModelList({});
+  assert.equal(writes, afterEmpty, 'an identical empty state is not rewritten');
+}
+`+platformBehaviorRunScript)
+}

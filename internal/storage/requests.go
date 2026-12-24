@@ -568,6 +568,12 @@ func (r *Requests) ExportHistory(ctx context.Context, q RequestQuery, fn func(hi
 		if !fn(rec) {
 			return nil
 		}
+		// Checked per row: the driver only notices a cancelled context on the
+		// next statement call, so a walk interrupted by a disconnected client
+		// would otherwise keep feeding rows until the result is exhausted.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !rows.Next() {
 			return rows.Err()
 		}

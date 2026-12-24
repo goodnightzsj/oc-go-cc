@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -130,5 +131,41 @@ func TestExportHistoryStopsEarlyAndFilters(t *testing.T) {
 	}
 	if seen != 0 {
 		t.Fatalf("filter ignored: %d rows", seen)
+	}
+}
+
+// A cancelled caller stops the walk: a pre-cancelled context yields no rows
+// and an error, and a walk cancelled mid-stream stops promptly.
+func TestExportHistoryHonorsCancellation(t *testing.T) {
+	db := newCostTestDB(t)
+	repo := NewRequests(db)
+	at := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 50; i++ {
+		if err := repo.Insert(history.RequestRecord{
+			ID: fmt.Sprintf("r%02d", i), Model: "m", Provider: "p", StartTime: at, Success: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	seen := 0
+	if err := repo.ExportHistory(ctx, RequestQuery{}, func(history.RequestRecord) bool { seen++; return true }); err == nil {
+		t.Fatalf("cancelled context: seen=%d, err=nil", seen)
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	seen = 0
+	err := repo.ExportHistory(ctx, RequestQuery{}, func(history.RequestRecord) bool {
+		seen++
+		if seen == 3 {
+			cancel()
+		}
+		return true
+	})
+	if err == nil {
+		t.Fatal("mid-stream cancellation must surface as an error")
+	}
+	if seen != 3 {
+		t.Fatalf("walk kept going after cancellation: seen=%d, want 3", seen)
 	}
 }

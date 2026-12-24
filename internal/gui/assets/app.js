@@ -51,7 +51,7 @@ const TRANSLATIONS = {
     'status.checking': 'Checking…',
     'export.csv': 'Export CSV',
     'export.working': 'Exporting…',
-    'export.ok': 'History exported',
+    'export.ok': 'Exported {n} rows',
     'export.empty': 'No history to export',
     'export.fail': 'Export failed',
     'status.stale': 'No response',
@@ -861,7 +861,7 @@ const TRANSLATIONS = {
     'status.checking': '检查中…',
     'export.csv': '导出 CSV',
     'export.working': '导出中…',
-    'export.ok': '历史已导出',
+    'export.ok': '已导出 {n} 条',
     'export.empty': '暂无历史可导出',
     'export.fail': '导出失败',
     'status.stale': '无响应',
@@ -4457,9 +4457,13 @@ const HISTORY_CSV_COLUMNS = [
   ['candidate_position', r => r.candidate_position ?? null],
 ];
 
-// Export downloads the CSV from the server in one streamed response: the
-// server pages through the table itself, so a year of history never has to be
-// parsed as JSON objects in this tab and the file has a single snapshot.
+// Export downloads the CSV from the server in one streamed response. Letting
+// the browser's download manager fetch the attachment directly left the page
+// unable to tell whether the file arrived whole: a transfer cut short (a proxy
+// read timeout, a dropped connection) still ended as a saved file with its
+// last row cut mid-line. Reading the stream lets the export count complete
+// rows as they arrive, show progress, and refuse to save a body that does not
+// end in a newline. Chunks are CSV lines, never parsed JSON objects.
 let historyExporting = false;
 async function exportHistoryCSV() {
   // One export at a time: the palette's export command is reachable while an
@@ -4474,19 +4478,48 @@ async function exportHistoryCSV() {
     const params = historyQueryParams(1, 1);
     params.delete('page');
     params.delete('size');
-    const url = `/api/history/export?${params}`;
-    const r = await fetch(url);
+    const r = await fetch(`/api/history/export?${params}`);
     if (!r.ok) throw new Error(`history export: ${r.status}`);
-    // A JSON reply means there was nothing to export; handing it to the browser
-    // as a .csv download would save a JSON error page under a CSV name.
     const type = r.headers.get('Content-Type') || '';
     if (!type.startsWith('text/csv')) throw new Error(`unexpected content type: ${type}`);
-    // The server sends an attachment, so the browser's own download manager
-    // owns the file: no full copy in JS memory, no object URL to revoke.
+    // The body is read chunk by chunk when the response supports it (every
+    // browser does; the test shim may not) so the count grows while the file
+    // downloads. The check for a complete file runs once at the end.
+    const streaming = r.body && typeof r.body.getReader === 'function';
+    let body = '';
+    if (streaming) {
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      const setProgress = n => {
+        btn.textContent = n > 0 ? `${t('export.working')} ${n.toLocaleString('en-US')}` : t('export.working');
+      };
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        body += decoder.decode(value, {stream: true});
+        // Complete newlines so far: a row can hold a newline inside a quoted
+        // field, so this counts lines for progress, not CSV records.
+        setProgress((body.match(/\n/g) || []).length - 1);
+      }
+      body += decoder.decode();
+    } else {
+      body = await r.text();
+    }
+    // The server writes a BOM first and ends every row with a newline. A body
+    // that does not end in one reached its last row only partially: saving it
+    // would hand the user a quietly truncated file. (A stream that closed
+    // cleanly is how truncation shows up; an aborted connection rejects
+    // read() and lands in the catch below.)
+    if (!body.endsWith('\n')) throw new Error('history export ended mid-row');
+    const total = (body.match(/\n/g) || []).length - 1; // every line but the header
+    if (total <= 0) { toast(t('export.empty')); return; }
+    const url = URL.createObjectURL(new Blob([body], {type: 'text/csv;charset=utf-8;'}));
     const link = document.createElement('a');
     link.href = url;
     link.download = `routatic-proxy-history-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
+    URL.revokeObjectURL(url);
+    toast(t('export.ok').replace('{n}', total.toLocaleString('en-US')));
   } catch (e) {
     toast(t('export.fail'));
     console.error('CSV export failed:', e);

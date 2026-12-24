@@ -391,6 +391,7 @@ func TestPlatformBehaviorRejectsUnfinishedChecks(t *testing.T) {
 }
 
 const historyCSVExportScopeScript = platformBehaviorDOMScript + `
+context.Blob = require('node:buffer').Blob;
 async function checks() {
   const get = id => document.getElementById(id);
   get('provider-filter').value = 'opencode-go';
@@ -401,7 +402,11 @@ async function checks() {
   currentSort = {field:'start_time',dir:'desc'};
   const calls = [];
   let release;
+  let csvBlob;
+  let revoked;
   let clicks = [];
+  URL.createObjectURL = blob => {csvBlob = blob; return 'blob:synthetic-csv'};
+  URL.revokeObjectURL = url => {revoked = url};
   document.createElement = tag => {
     assert.equal(tag,'a');
     return {set href(v){this._href=v},get href(){return this._href},download:'',click(){clicks.push({href:this._href,download:this.download})}};
@@ -412,7 +417,7 @@ async function checks() {
     return new Promise(resolve=>{release=()=>resolve({
       ok:true,status:200,
       headers:{get:name=>name === 'Content-Type' ? 'text/csv; charset=utf-8' : null},
-      text:async()=>'\uFEFFid,model\n1,shared-model\n',
+      text:async()=>'\uFEFFid,model\n1,shared-model\n2,shared-model\n',
     })});
   };
   const exporting = exportHistoryCSV();
@@ -434,8 +439,12 @@ async function checks() {
   await exporting;
   assert.equal(calls.length,1,'changing filters mid-export must not start another request');
   assert.equal(calls[0].searchParams.get('provider'),'opencode-go','CSV must keep the platform scope it was started with');
+  assert.ok(csvBlob instanceof Blob,'the CSV is assembled from the streamed body');
+  const csv = await csvBlob.text();
+  assert.equal(csv, 'id,model\n1,shared-model\n2,shared-model\n', 'Blob.text() strips the BOM, so the rows after it are saved byte for byte');
   assert.equal(clicks.length,1,'the download link is clicked once');
-  assert.equal(clicks[0].href,'/api/history/export?'+calls[0].searchParams.toString(),'the download is the server attachment, not a JS-built blob');
+  assert.equal(clicks[0].href,'blob:synthetic-csv','the download points at the built blob');
+  assert.equal(revoked,'blob:synthetic-csv');
   assert.ok(/^routatic-proxy-history-\d{4}-\d{2}-\d{2}\.csv$/.test(clicks[0].download),'download keeps the dated file name');
   assert.equal(get('history-export').disabled,false);
   assert.equal(get('provider-filter').value,'commandcode','export must not revert the user selection');
@@ -444,5 +453,15 @@ async function checks() {
   fetch = raw => Promise.resolve({ok:true,status:200,headers:{get:()=> 'application/json'},text:async()=>'{"error":"x"}'});
   await exportHistoryCSV();
   assert.equal(clicks.length,0,'an unexpected content type must not trigger a download');
+  // A body cut mid-row (no trailing newline) is a truncated transfer, not a file.
+  clicks = [];
+  fetch = raw => Promise.resolve({ok:true,status:200,headers:{get:()=> 'text/csv; charset=utf-8'},text:async()=>'\uFEFFid,model\n1,shared-model\n2,shared-mod'});
+  await exportHistoryCSV();
+  assert.equal(clicks.length,0,'a truncated body must not be saved as if it were whole');
+  // An empty result (header only) shows the empty toast and saves nothing.
+  clicks = [];
+  fetch = raw => Promise.resolve({ok:true,status:200,headers:{get:()=> 'text/csv; charset=utf-8'},text:async()=>'\uFEFFid,model\n'});
+  await exportHistoryCSV();
+  assert.equal(clicks.length,0,'an empty export triggers no download');
 }
 ` + platformBehaviorRunScript

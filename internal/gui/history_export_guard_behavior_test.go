@@ -7,18 +7,20 @@ import "testing"
 // guard's job is to keep a second click from starting a second request.
 func TestHistoryExportIsSingleFlight(t *testing.T) {
 	runPlatformBehavior(t, platformBehaviorDOMScript+`
+context.Blob = require('node:buffer').Blob;
 async function checks() {
   const calls = [];
   let release;
   let clicks = 0;
-  URL.createObjectURL = () => 'blob:unused';
+  let blobRef;
+  URL.createObjectURL = blob => { blobRef = blob; return 'blob:unused'; };
   URL.revokeObjectURL = () => {};
   document.createElement = () => ({click(){clicks++}});
   fetch = raw => {
     calls.push(raw);
     return new Promise(resolve => { release = () => resolve({
       ok:true, status:200, headers:{get:()=> 'text/csv; charset=utf-8'},
-      text:async()=> 'id\n1\n',
+      text:async()=> '\uFEFFid\n1\n',
     }); });
   };
   const btn = document.getElementById('history-export');

@@ -3367,7 +3367,7 @@ function renderRecentRequests(items, loading = false) {
     list.innerHTML = `<li class="recent-empty">${escapeHtml(t('overview.recentEmpty'))}</li>`;
     return;
   }
-  list.innerHTML = items.map(item => {
+  const rowsHtml = items.map(item => {
     const provider = item.provider || '';
     const model = historyDisplayModel({ model: item.model, response_model: item.response_model, upstream_model: item.upstream_model }) || '—';
     const ok = item.outcome_known === false ? 'unknown' : (item.success ? 'ok' : 'fail');
@@ -3393,6 +3393,11 @@ function renderRecentRequests(items, loading = false) {
       <span class="recent-cost">${escapeHtml(cost)}</span>
     </li>`;
   }).join('');
+  // The overview polls every 3 seconds. Replacing the list on an identical
+  // answer threw away keyboard focus on a row (the rows are role=button
+  // tabbable) and restarted the hover state; write only when something in
+  // the feed actually changed.
+  if (list.innerHTML !== rowsHtml) list.innerHTML = rowsHtml;
 }
 
 // updateLiveElapsed advances the running-time text of live feed rows once a

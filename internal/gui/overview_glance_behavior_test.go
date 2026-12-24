@@ -169,3 +169,33 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The recent feed is rebuilt from the 3s overview poll. Writing an identical
+// list back threw away keyboard focus on a recent-row button (rows are
+// role=button tabbable). An unchanged poll must leave the DOM alone.
+func TestRecentFeedSkipsIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const now = Date.UTC(2026, 11, 23, 1, 30, 0);
+  Date.now = () => now;
+  const list = get('recent-requests-list');
+  const items = [
+    {id:'a', start_time:new Date(now - 20*1000).toISOString(), start_unix_ms:now - 20*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true, total_tokens:10},
+  ];
+  renderRecentRequests(items);
+  const writes = {n:0};
+  let html = list.innerHTML;
+  Object.defineProperty(list, 'innerHTML', {
+    get: () => html,
+    set: v => { writes.n++; html = String(v); },
+  });
+  renderRecentRequests(items);
+  renderRecentRequests([...items]);
+  assert.equal(writes.n, 0, 'identical poll must not rewrite the feed (would drop row focus)');
+  renderRecentRequests([...items, {id:'b', start_time:new Date(now - 10*1000).toISOString(), start_unix_ms:now - 10*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true, total_tokens:5}]);
+  assert.equal(writes.n, 1, 'a new row rewrites the feed');
+  assert.equal(list.innerHTML, html);
+}
+`+platformBehaviorRunScript)
+}

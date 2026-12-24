@@ -9651,9 +9651,18 @@ const QuotaModule = {
     // The status word is the one line that says whether the account data is
     // trustworthy; colour it so "lookup failed" does not read the same as
     // "retrieved". Loading and an absent view stay neutral.
+    //
+    // This line is also the quota tab's one live region. The card grids below
+    // used to carry aria-live on the containers themselves, and they are
+    // rebuilt wholesale every poll (20s) and on every loading-state toggle —
+    // a screen reader re-announced the whole quota section over and over.
+    // The text only changes when the answer does; the updated time moves on
+    // every fresh fetch, so the line is not silent when new data landed, but
+    // an identical cached answer stays unchanged and announces nothing.
     const metaEl = document.getElementById('quota-meta');
     if (metaEl) {
-      metaEl.textContent = !view && this.loading ? t('data.loading') : meta.join(' · ');
+      const text = !view && this.loading ? t('data.loading') : meta.join(' · ');
+      if (metaEl.textContent !== text) metaEl.textContent = text;
       metaEl.classList.toggle('is-error', view?.status === 'error');
       metaEl.classList.toggle('is-warn', view?.status === 'partial');
     }

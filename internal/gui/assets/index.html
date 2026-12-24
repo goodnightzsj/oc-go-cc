@@ -719,7 +719,7 @@
           <button type="button" class="btn btn-small" id="quota-open-settings" data-i18n="quota.openSettings">Platform settings</button>
           <button type="button" class="btn btn-small btn-icon" id="btn-refresh-quota"><svg width="14" height="14"><use href="#icon-refresh"/></svg><span class="sr-only" data-i18n="quota.refresh">Refresh</span></button>
         </div>
-      <div class="quota-metadata"><span class="page-meta" id="quota-meta"></span><span class="page-meta" id="quota-source"></span><details class="quota-source-details"><summary data-i18n="quota.sourceDetails">Source details</summary><span class="page-meta quota-endpoint" id="quota-endpoint"></span></details></div>
+      <div class="quota-metadata"><span class="page-meta" id="quota-meta" role="status" aria-live="polite"></span><span class="page-meta" id="quota-source"></span><details class="quota-source-details"><summary data-i18n="quota.sourceDetails">Source details</summary><span class="page-meta quota-endpoint" id="quota-endpoint"></span></details></div>
       <p id="quota-error" hidden role="alert" style="color:var(--ui-red)"></p>
       <div id="quota-links" class="analytics-controls"></div>
 
@@ -747,38 +747,38 @@
         </div>
       </div>
 
-      <div id="quota-accounts" class="quota-accounts" aria-live="polite"></div>
+      <div id="quota-accounts" class="quota-accounts"></div>
       <div id="quota-model-limits" class="quota-model-limits"></div>
       <p class="quota-disclaimer" data-i18n="quota.unofficial">Undocumented upstream endpoint; the response shape may change.</p>
       </div>
-      <section id="quota-unavailable" hidden aria-live="polite">
+      <section id="quota-unavailable" hidden>
         <div class="quota-notice">
           <strong id="quota-unavailable-title"></strong>
           <span id="quota-unavailable-note"></span>
         </div>
       </section>
-      <section id="quota-openrouter" hidden aria-live="polite">
+      <section id="quota-openrouter" hidden>
         <div id="quota-openrouter-credits" class="analytics-section"></div>
         <p class="quota-disclaimer" data-i18n="openrouter.keyScope">Key limits are spending caps, not account balances. Key usage and BYOK usage are shown separately; key balances are never added together.</p>
         <div id="quota-openrouter-accounts" class="quota-accounts"></div>
       </section>
 
-      <section id="quota-commandcode" hidden aria-live="polite">
+      <section id="quota-commandcode" hidden>
         <p class="quota-disclaimer" data-i18n="commandcode.accountScope">Official Alpha account data · USD-denominated usage credits, not cash or this instance’s ledger. Each key is shown separately; balances are not added together.</p>
         <div id="quota-commandcode-accounts" class="quota-accounts quota-accounts-grid"></div>
       </section>
 
-      <section id="quota-cline-pass" hidden aria-live="polite">
+      <section id="quota-cline-pass" hidden>
         <p class="quota-disclaimer" data-i18n="clinepass.accountScope">Official plan usage · ClinePass is a flat monthly subscription measured against reference rates, so these are percentages of each window, not an amount owed. Each key is shown separately.</p>
         <div id="quota-cline-pass-accounts" class="quota-accounts quota-accounts-grid"></div>
       </section>
 
-      <section id="quota-workbuddy" hidden aria-live="polite">
+      <section id="quota-workbuddy" hidden>
         <p class="quota-disclaimer" data-i18n="workbuddy.accountScope">Gateway-wide observations, including traffic outside this proxy. Keys may describe the same pool; do not add them together. Credits are not USD or a vendor bill.</p>
         <div id="quota-workbuddy-accounts" class="quota-accounts"></div>
       </section>
 
-      <section id="quota-bedrock" hidden class="analytics-section" aria-live="polite">
+      <section id="quota-bedrock" hidden class="analytics-section">
         <h2 data-i18n="aws.billingTitle">AWS official service costs</h2>
         <p class="quota-disclaimer" data-i18n="aws.billingScope">Last 30 complete UTC days · UnblendedCost for the services listed below. Not an account balance or this proxy’s ledger; AWS data can be delayed or revised.</p>
         <p class="quota-disclaimer" id="bedrock-billing-query-hint" data-i18n="aws.billingHint">Cost Explorer charges per API request, including pagination. Queries use a separate IAM identity and are never automatic. Ordinary refresh reads the cached snapshot only.</p>

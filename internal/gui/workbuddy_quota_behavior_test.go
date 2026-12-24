@@ -63,7 +63,8 @@ async function checks() {
   assert.ok(html.includes('width:0.0%'), 'a zero balance draws an empty-width bar');
   assert.ok(html.includes('class="is-low"'), 'a zero remaining balance sits in the low-credit band');
   assert.ok(html.includes(t('workbuddy.overviewMetrics')) && html.includes(t('workbuddy.usageMetrics')), 'both pool and usage bands are headed');
-  assert.ok(page.includes('id="quota-workbuddy" hidden aria-live="polite"'));
+  assert.ok(page.includes('id="quota-workbuddy" hidden'));
+  assert.ok(!page.includes('id="quota-workbuddy" hidden aria-live'), 'the workbuddy cards are not their own live region');
 
   view = {...makeView(),status:'partial',accounts:[{key_hint:'masked-WB01',workbuddy:{overview:report.overview,usage_error:'HTTP 501 <missing>'}}]};
   await QuotaModule.load(true);

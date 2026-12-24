@@ -128,3 +128,27 @@ func TestSettingsStaticLabelsAreLocalized(t *testing.T) {
 		}
 	}
 }
+
+// The language toggle showed only the target language name ("中文" / "English")
+// as its accessible name. It now carries a translated "Switch language" label.
+func TestLanguageToggleHasALocalizedName(t *testing.T) {
+	page, err := assets.ReadFile("assets/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := assets.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), `id="btn-lang-toggle" onclick="toggleLanguage()" aria-label="Switch language" data-i18n-aria-label="lang.switchLabel"`) {
+		t.Error("the language toggle is missing its localized aria-label")
+	}
+	if !strings.Contains(string(app), "langBtn.setAttribute('aria-label', t('lang.switchLabel'));") {
+		t.Error("applyTranslations must keep the language toggle's aria-label in the current language")
+	}
+	for _, lang := range []string{"en", "zh"} {
+		if !translationKeys(t, string(app), lang)["lang.switchLabel"] {
+			t.Errorf("%s table is missing lang.switchLabel", lang)
+		}
+	}
+}

@@ -2,6 +2,7 @@
 const TRANSLATIONS = {
   en: {
     'lang.toggle': '中文',
+    'lang.switchLabel': 'Switch language',
     'shell.console': 'Console',
     'shell.workspace': 'Workspace',
     'shell.management': 'Management',
@@ -809,6 +810,7 @@ const TRANSLATIONS = {
   },
   zh: {
     'lang.toggle': 'English',
+    'lang.switchLabel': '切换语言',
     'shell.console': '控制台',
     'shell.workspace': '工作空间',
     'shell.management': '平台管理',
@@ -1672,9 +1674,15 @@ function applyTranslations() {
     const key = el.getAttribute('data-i18n-option');
     el.textContent = t(key);
   });
-  // Update the language toggle text
+  // The language toggle's own name and label are translated through its
+  // attributes; the visible text (which names the language you would switch
+  // to) stays t('lang.toggle').
   const langBtn = document.getElementById('btn-lang-toggle');
-  if (langBtn) langBtn.textContent = t('lang.toggle');
+  if (langBtn) {
+    const label = t('lang.toggle');
+    if (langBtn.textContent !== label) langBtn.textContent = label;
+    langBtn.setAttribute('aria-label', t('lang.switchLabel'));
+  }
   window.CustomSelect?.syncAll();
   window.HistoryDateRange?.syncLabel();
   AnalyticsModule?.syncDateRange?.();

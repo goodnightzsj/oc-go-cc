@@ -7871,7 +7871,7 @@ const TestModule = {
     // operator checks before spending a request follow it.
     select.replaceChildren(option(t('test.selectModel'), ''), ...models.map(m => {
       const facts = [platformLabel(m.provider)];
-      if (m.context_window) facts.push(`${Math.round(m.context_window / 1000)}K ctx`);
+      if (m.context_window) facts.push(`${Math.round(m.context_window / 1000)}K ${t('catalog.ctx')}`);
       if (m.input_per_m || m.output_per_m) facts.push(`$${m.input_per_m}/$${m.output_per_m}`);
       // An alias resolves to a model, so name the target instead of leaving the
       // row looking like a model whose details failed to load.

@@ -63,3 +63,33 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// A listbox may contain only options (and groups). The data section's
+// headings sat inside role=listbox as plain divs, and the combobox never
+// named the second list it owns. Both are now correct.
+func TestCommandPaletteDataListIsListboxClean(t *testing.T) {
+	runPlatformBehavior(t, navigationBehaviorDOMScript+`
+async function checks() {
+  await bootView();
+  const get = id => document.getElementById(id);
+  for (const id of VIEW_CONTROLS.platform) {
+    get(id).options = ['', ...visiblePlatforms].map(value => ({value, disabled:false}));
+  }
+  captureViewDefaults();
+  const dynamic = get('command-list-dynamic');
+  const input = get('command-input');
+  lastOverviewView = {data: {models: [
+    {model: 'global:deepseek-v4.1-flash', provider: 'workbuddy', requests: 60},
+  ], recent: [
+    {id: 'req-1', model: 'global:deepseek-v4.1-flash', provider: 'workbuddy', success: true, outcome_known: true, start_time: new Date().toISOString()},
+  ]}};
+  updateCommandList('deepseek');
+  const labels = [...dynamic.innerHTML.matchAll(/<div[^>]*class="command-group-label"[^>]*>/g)].map(m => m[0]);
+  assert.equal(labels.length, 2, 'both group headings are present');
+  for (const tag of labels) assert.ok(tag.includes('role="presentation"'), 'a listbox child that is not an option must be presentational: ' + tag);
+  assert.equal(input.getAttribute('aria-controls'), 'command-list command-list-dynamic', 'the combobox names both lists while data matches are shown');
+  updateCommandList('');
+  assert.equal(input.getAttribute('aria-controls'), 'command-list', 'the dynamic list is no longer named once hidden');
+}
+`+platformBehaviorRunScript)
+}

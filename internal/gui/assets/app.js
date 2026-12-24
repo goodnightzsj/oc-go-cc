@@ -6616,9 +6616,11 @@ function updateCommandList(query) {
 function renderCommandDataResults(q) {
   const list = document.getElementById('command-list-dynamic');
   if (!list) return;
+  const syncControls = shown => commandInput?.setAttribute?.('aria-controls', shown ? 'command-list command-list-dynamic' : 'command-list');
   if (!q.trim()) {
     list.hidden = true;
     list.innerHTML = '';
+    syncControls(false);
     return;
   }
   const view = lastOverviewView && lastOverviewView.data;
@@ -6638,7 +6640,9 @@ function renderCommandDataResults(q) {
     .slice(0, 4);
   const parts = [];
   if (modelRows.length) {
-    parts.push(`<div class="command-group-label">${escapeHtml(t('cmd.dataModels'))}</div>`);
+    // The group heading is a presentational caption, not an option: inside
+    // role=listbox a non-option child is announced as stray text.
+    parts.push(`<div class="command-group-label" role="presentation">${escapeHtml(t('cmd.dataModels'))}</div>`);
     for (const m of modelRows) {
       parts.push(`<div class="command-item command-item-data" role="option" data-action="filter-model" data-model="${escapeHtml(m.model)}" data-provider="${escapeHtml(m.provider)}">
         <span class="command-item-label"><code>${escapeHtml(m.model)}</code></span>
@@ -6647,7 +6651,7 @@ function renderCommandDataResults(q) {
     }
   }
   if (recent.length) {
-    parts.push(`<div class="command-group-label">${escapeHtml(t('cmd.dataRequests'))}</div>`);
+    parts.push(`<div class="command-group-label" role="presentation">${escapeHtml(t('cmd.dataRequests'))}</div>`);
     for (const r of recent) {
       const ok = r.outcome_known === false ? 'unknown' : (r.success ? 'ok' : 'fail');
       const label = r.model || t('detail.unknown');
@@ -6659,6 +6663,9 @@ function renderCommandDataResults(q) {
   }
   list.innerHTML = parts.join('');
   list.hidden = !parts.length;
+  // The combobox's aria-controls names the lists it owns; the data list only
+  // exists while it has rows, so name it only then.
+  syncControls(parts.length > 0);
 }
 
 commandInput?.addEventListener('input', function(e) {

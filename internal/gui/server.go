@@ -718,54 +718,40 @@ func (s *Server) handleHistoryExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// ExportHistory decodes the first row before calling fn, so by the time
-	// fn runs once a storage failure is already ruled out and the 200 status
-	// can go out. An empty result (fn never runs) still writes the header row,
-	// which is a valid CSV.
-	wrote := false
-	var writeErr error
-	cw := csv.NewWriter(w)
-	writeHeader := func() {
-		if wrote {
-			return
-		}
-		wrote = true
-		if fn := historyCSVFileName(); fn != "" {
-			w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		// The BOM makes Excel read the file as UTF-8 instead of the local
-		// codepage, which mangles non-ASCII model and error text.
-		_, _ = w.Write([]byte("\xef\xbb\xbf"))
-		writeErr = cw.Write(historyCSVHeader)
-	}
+	// A browser-managed download cannot tell a body cut short by a proxy or a
+	// dropped connection from a complete file, and the browser only reports an
+	// incomplete transfer when the response declared its length (a chunked
+	// body that stops is a valid, short file). The rows are rendered once to
+	// bytes to learn that length, then streamed back out of an in-memory
+	// buffer sized to the export; at this instance's history that is a few
+	// megabytes. A length computed from the count instead would be an estimate
+	// that the protocol rejects.
+	var buf bytes.Buffer
+	buf.WriteString("\xef\xbb\xbf")
+	cw := csv.NewWriter(&buf)
+	_ = cw.Write(historyCSVHeader)
 	rows := 0
 	walkErr := storage.NewRequests(s.storage).ExportHistory(r.Context(), query, func(rec history.RequestRecord) bool {
-		writeHeader()
-		if writeErr != nil {
-			return false
-		}
 		rows++
-		writeErr = cw.Write(historyCSVRow(rec))
-		return writeErr == nil
+		return cw.Write(historyCSVRow(rec)) == nil
 	})
+	cw.Flush()
 	if walkErr != nil {
-		if !wrote {
-			writeInternalError(w, "history export failed", walkErr)
-			return
-		}
-		// The status line is committed, so the stream just ends; the journal
-		// names the failure and the file is missing its final row.
-		slog.Error("history export failed mid-stream", "error", walkErr, "rows", rows)
+		writeInternalError(w, "history export failed", walkErr)
 		return
 	}
-	if !wrote {
-		writeHeader()
+	if writeErr := cw.Error(); writeErr != nil {
+		writeInternalError(w, "history export failed", writeErr)
+		return
 	}
-	cw.Flush()
-	if writeErr != nil {
-		slog.Error("history export write failed", "error", writeErr, "rows", rows)
+	if fn := historyCSVFileName(); fn != "" {
+		w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+	if _, err := w.Write(buf.Bytes()); err != nil {
+		slog.Debug("history export client went away mid-write", "error", err, "rows", rows)
 	}
 }
 

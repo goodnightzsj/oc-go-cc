@@ -3,6 +3,7 @@ package gui
 import (
 	"encoding/csv"
 	"fmt"
+	"strconv"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -85,6 +86,12 @@ func TestHandleHistoryExportStreamsFilteredCSV(t *testing.T) {
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q", got)
+	}
+	// The declared length must be the exact body length: a browser treats a
+	// short body under a declared length as an error, and a long one as a
+	// framing failure.
+	if got, want := rec.Header().Get("Content-Length"), strconv.Itoa(len(rec.Body.Bytes())); got != want {
+		t.Errorf("Content-Length = %q, body is %s bytes", got, want)
 	}
 	body := rec.Body.Bytes()
 	if !strings.HasPrefix(string(body), "\xef\xbb\xbf") {

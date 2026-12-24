@@ -347,3 +347,41 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// #config-change-count and #fp-run-hint are aria-live; updateConfigChangeCount
+// runs on every field event and language switch, and the fingerprint poll
+// re-renders every 1.5s. Identical sentences must not be re-assigned.
+func TestSettingsAndFingerprintLiveRegionsSkipIdenticalTextWrites(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watchText = id => {
+    const el = get(id);
+    let writes = 0;
+    let text = el.textContent;
+    Object.defineProperty(el, 'textContent', {configurable: true, get: () => text, set: v => { writes++; text = String(v); }});
+    return () => writes;
+  };
+  currentProxyConfig = {};
+  updateConfigChangeCount();
+  const cfgWrites = watchText('config-change-count');
+  updateConfigChangeCount();
+  updateConfigChangeCount();
+  assert.equal(cfgWrites(), 0, 'an unchanged config-change sentence must not be rewritten');
+  currentProxyConfig = null;
+  updateConfigChangeCount();
+  assert.equal(cfgWrites(), 1, 'a changed sentence is rewritten');
+
+  FingerprintModule.current = {status:'running', report:{requested_rounds:4, rounds:[{},{},{}]}};
+  FingerprintModule.render();
+  const hintWrites = watchText('fp-run-hint');
+  FingerprintModule.render();
+  FingerprintModule.render();
+  assert.equal(hintWrites(), 0, 'an unchanged fingerprint run hint must not be rewritten');
+  FingerprintModule.current = {status:'running', report:{requested_rounds:4, rounds:[{},{},{},{}]}};
+  FingerprintModule.render();
+  assert.equal(hintWrites(), 1, 'a changed round count rewrites the hint');
+  FingerprintModule.current = null;
+}
+`+platformBehaviorRunScript)
+}

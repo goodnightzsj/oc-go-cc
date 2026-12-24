@@ -5843,7 +5843,8 @@ function updateConfigChangeCount() {
   const label = document.getElementById('config-change-count');
   if (!label) return;
   if (!currentProxyConfig) {
-    label.textContent = t('save.unloaded');
+    const text = t('save.unloaded');
+    if (label.textContent !== text) label.textContent = text;
     unsavedConfigChanges = false;
     return;
   }
@@ -5857,8 +5858,11 @@ function updateConfigChangeCount() {
     }
   }
   unsavedConfigChanges = changed > 0;
-  label.textContent = invalid ? t('setting.invalidChanges')
+  // aria-live: write only when the sentence actually changes (every field
+  // input/change event and every language switch calls this).
+  const text = invalid ? t('setting.invalidChanges')
     : changed ? t('setting.changeCount').replace('{n}', changed) : t('setting.noChanges');
+  if (label.textContent !== text) label.textContent = text;
 }
 
 // A reload or tab close discards the Settings form's unsaved edits; the
@@ -8358,9 +8362,11 @@ const FingerprintModule = {
     const running = rec.status === 'running';
     if (btn) btn.disabled = running;
     if (hint) {
-      hint.textContent = running
+      // aria-live: the 1.5s poll re-renders the same sentence; write on change.
+      const text = running
         ? t('fp.detecting').replace('{done}', String(rounds.length)).replace('{total}', String(totalRounds || '?'))
         : '';
+      if (hint.textContent !== text) hint.textContent = text;
     }
     if (rec.status === 'error' && rec.error) {
       hint.textContent = t('fp.detectFailed').replace('{err}', rec.error);

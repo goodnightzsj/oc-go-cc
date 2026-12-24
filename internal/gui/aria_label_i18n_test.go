@@ -21,7 +21,7 @@ func TestGroupAndDialogAriaLabelsAreLocalized(t *testing.T) {
 	}
 	for _, marker := range []string{
 		`class="history-filter-band" aria-label="History filters" data-i18n-aria-label="history.filterBand"`,
-		`class="history-summary-band" aria-label="Filtered history summary" data-i18n-aria-label="history.filterBand"`,
+		`class="history-summary-band" aria-label="Filtered history summary" data-i18n-aria-label="history.summaryBand"`,
 		`id="history-search" placeholder="Search requests..." data-i18n-placeholder="history.searchPlaceholder" aria-label="Search history" data-i18n-aria-label="a11y.searchHistory"`,
 		`id="history-columns-list" role="group" aria-label="Visible columns" data-i18n-aria-label="a11y.visibleColumns"`,
 		`id="catalog-modal-close" aria-label="Close modal" data-i18n-aria-label="a11y.closeModal"`,
@@ -47,7 +47,7 @@ func TestGroupAndDialogAriaLabelsAreLocalized(t *testing.T) {
 		keys := translationKeys(t, string(app), lang)
 		for _, key := range []string{"a11y.closeModal", "a11y.searchHistory", "a11y.filterModels", "a11y.testPrompt",
 			"a11y.searchModels", "a11y.availableModels", "a11y.fallbackChain", "a11y.quotaSummary",
-			"a11y.visibleColumns", "history.filterBand", "filter.dashboardRange"} {
+			"a11y.visibleColumns", "history.filterBand", "history.summaryBand", "filter.dashboardRange"} {
 			if !keys[key] {
 				t.Errorf("%s table is missing %s", lang, key)
 			}

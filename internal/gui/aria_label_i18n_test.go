@@ -28,7 +28,7 @@ func TestGroupAndDialogAriaLabelsAreLocalized(t *testing.T) {
 		`id="catalog-search" type="search" class="filter-select flex-1" placeholder="Filter models..." data-i18n-placeholder="catalog.searchPlaceholder" aria-label="Filter models" data-i18n-aria-label="a11y.filterModels"`,
 		`id="test-modal-close" aria-label="Close modal" data-i18n-aria-label="a11y.closeModal"`,
 		`data-i18n-placeholder="test.promptPlaceholder" aria-label="Test prompt" data-i18n-aria-label="a11y.testPrompt"`,
-		`placeholder="Search models or platforms…" aria-label="Search models" data-i18n-aria-label="a11y.searchModels"`,
+		`placeholder="Search models or platforms…" data-i18n-placeholder="a11y.searchModelsPlaceholder" aria-label="Search models" data-i18n-aria-label="a11y.searchModels"`,
 		`id="fallback-add-list" role="listbox" aria-label="Available models" data-i18n-aria-label="a11y.availableModels"`,
 		`id="fallback-chain" aria-label="Fallback chain models" data-i18n-aria-label="a11y.fallbackChain"`,
 		`id="analytics-date-popover" role="dialog" aria-label="Analytics date range" data-i18n-aria-label="filter.dateRange"`,

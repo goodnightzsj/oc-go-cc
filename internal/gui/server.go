@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -228,6 +229,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	mux.HandleFunc("/api/history", s.handleHistory)
 	mux.HandleFunc("/api/history/summary", s.handleHistorySummary)
 	mux.HandleFunc("/api/history/channels", s.handleHistoryChannels)
+	mux.HandleFunc("/api/history/export", s.handleHistoryExport)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/proxy/config", s.handleProxyConfig)
 	mux.HandleFunc("/api/cline-pass/channels", s.handleChannelCatalog)
@@ -694,6 +696,183 @@ func historyRequestQuery(r *http.Request, page, size int) (storage.RequestQuery,
 		q.MinTokens = minTokens
 	}
 	return q, nil
+}
+
+// handleHistoryExport streams the filtered history as a CSV attachment. The
+// frontend used to walk /api/history a page at a time and build the file in
+// memory, which meant a year of traffic held as JSON objects in the tab and a
+// second query per page. One scan here, streamed row by row. The columns and
+// the formula-injection guard match HISTORY_CSV_COLUMNS and escapeCSV in
+// assets/app.js; change both together.
+func (s *Server) handleHistoryExport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.storage == nil {
+		http.Error(w, "history storage is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	query, err := historyRequestQuery(r, 1, 1000)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// The first page is fetched before any header is written, so a storage
+	// failure is still a clean 500 instead of a truncated download.
+	records, _, err := storage.NewRequests(s.storage).Query(r.Context(), query)
+	if err != nil {
+		writeInternalError(w, "history export failed", err)
+		return
+	}
+	if fn := historyCSVFileName(); fn != "" {
+		w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	// The BOM makes Excel read the file as UTF-8 instead of the local codepage,
+	// which mangles non-ASCII model and error text.
+	_, _ = w.Write([]byte("\xef\xbb\xbf"))
+	cw := csv.NewWriter(w)
+	_ = cw.Write(historyCSVHeader)
+	for {
+		for _, rec := range records {
+			_ = cw.Write(historyCSVRow(rec))
+		}
+		cw.Flush()
+		if err := cw.Error(); err != nil {
+			slog.Error("history export write failed", "error", err)
+			return
+		}
+		if len(records) < query.PageSize {
+			break
+		}
+		query.Page++
+		if records, _, err = storage.NewRequests(s.storage).Query(r.Context(), query); err != nil {
+			writeInternalError(w, "history export failed", err)
+			return
+		}
+	}
+}
+
+// historyCSVFileName is the attachment name, injectable so a test can pin the
+// header. The date comes from the server's clock, not a request value.
+var historyCSVFileName = func() string {
+	return "routatic-proxy-history-" + time.Now().UTC().Format("2006-01-02") + ".csv"
+}
+
+var historyCSVHeader = []string{
+	"id", "start_time", "model", "provider", "scenario",
+	"input_tokens", "prompt_tokens", "cache_read_tokens", "cache_creation_tokens", "output_tokens",
+	"cost_usd", "cost_source", "details_known", "reasoning_effort", "key_hint",
+	"first_byte_ms", "duration_ms", "streaming", "attempt", "success", "error_msg",
+	"first_event_ms", "first_content_ms", "message_end_ms",
+	"content_tokens_per_second", "event_tokens_per_second",
+	"generation_first_output_ms", "generation_duration_ms", "generation_output_tokens",
+	"generation_tokens_per_second", "outcome_known",
+	"requested_model", "response_model", "upstream_model", "upstream_channel", "candidate_position",
+}
+
+// historyCSVRow renders one record in the header's column order. It mirrors the
+// per-column lambdas in assets/app.js: outcome fields are blank for rows whose
+// outcome was never observed, and an unknown cost stays blank rather than 0.
+func historyCSVRow(rec history.RequestRecord) []string {
+	e := toHistoryEntries([]history.RequestRecord{rec})[0]
+	outcome := e.OutcomeKnown
+	cells := make([]string, 0, len(historyCSVHeader))
+	add := func(v string) { cells = append(cells, csvCell(v)) }
+	add(e.ID)
+	add(e.StartTime)
+	add(e.Model)
+	add(e.Provider)
+	add(e.Scenario)
+	add(strconv.Itoa(e.InputTokens))
+	add(strconv.Itoa(e.PromptTokens))
+	add(strconv.Itoa(e.CacheReadTokens))
+	add(strconv.Itoa(e.CacheCreationTokens))
+	add(strconv.Itoa(e.OutputTokens))
+	if e.CostUSD != nil {
+		add(strconv.FormatFloat(*e.CostUSD, 'f', -1, 64))
+	} else {
+		add("")
+	}
+	add(e.CostSource)
+	add(strconv.FormatBool(e.DetailsKnown))
+	add(e.ReasoningEffort)
+	add(e.KeyHint)
+	add(firstByteCell(rec, e.FirstByteMs))
+	if outcome {
+		add(strconv.FormatInt(e.DurationMs, 10))
+		add(strconv.FormatBool(e.Streaming))
+		add(strconv.Itoa(e.Attempt))
+		add(strconv.FormatBool(e.Success))
+	} else {
+		add("")
+		add("")
+		add("")
+		add("")
+	}
+	add(e.ErrorMsg)
+	add(optInt(e.FirstEventMs))
+	add(optInt(e.FirstContentMs))
+	add(optInt(e.MessageEndMs))
+	add(optFloat(e.ContentTokensPerSecond))
+	add(optFloat(e.EventTokensPerSecond))
+	if g := e.GenerationSample; g != nil {
+		add(strconv.FormatInt(g.FirstOutputMs, 10))
+		add(strconv.FormatInt(g.DurationMs, 10))
+		add(strconv.FormatInt(g.OutputTokens, 10))
+	} else {
+		add("")
+		add("")
+		add("")
+	}
+	add(optFloat(e.GenerationTokensPerSecond))
+	add(strconv.FormatBool(outcome))
+	add(e.RequestedModel)
+	add(e.ResponseModel)
+	add(e.UpstreamModel)
+	add(e.UpstreamChannel)
+	if e.CandidatePosition > 0 {
+		add(strconv.Itoa(e.CandidatePosition))
+	} else {
+		add("")
+	}
+	return cells
+}
+
+// firstByteCell keeps "not measured" blank: toHistoryEntries turns a zero
+// duration into 0, but the CSV has always treated an unmeasured first byte as
+// absent rather than a real zero.
+func firstByteCell(rec history.RequestRecord, ms int64) string {
+	if rec.FirstByte <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(ms, 10)
+}
+
+func optInt(v *int64) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatInt(*v, 10)
+}
+
+func optFloat(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*v, 'f', -1, 64)
+}
+
+// csvCell neutralises spreadsheet formulas (a value starting with = + - @ or a
+// control character) the same way escapeCSV in assets/app.js does, then leaves
+// quoting and escaping to encoding/csv.
+func csvCell(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
 }
 
 func parseHistoryTime(value string, endOfDay bool) (*time.Time, error) {

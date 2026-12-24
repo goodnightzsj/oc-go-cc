@@ -50,7 +50,7 @@ const TRANSLATIONS = {
     'status.checking': 'Checking…',
     'export.csv': 'Export CSV',
     'export.working': 'Exporting…',
-    'export.ok': 'Exported {n} rows',
+    'export.ok': 'History exported',
     'export.empty': 'No history to export',
     'export.fail': 'Export failed',
     'status.stale': 'No response',
@@ -859,7 +859,7 @@ const TRANSLATIONS = {
     'status.checking': '检查中…',
     'export.csv': '导出 CSV',
     'export.working': '导出中…',
-    'export.ok': '已导出 {n} 条',
+    'export.ok': '历史已导出',
     'export.empty': '暂无历史可导出',
     'export.fail': '导出失败',
     'status.stale': '无响应',
@@ -4447,58 +4447,36 @@ const HISTORY_CSV_COLUMNS = [
   ['candidate_position', r => r.candidate_position ?? null],
 ];
 
-// Export walks the API rather than the rendered page so the file covers the
-// whole history, not just the page currently on screen. Pages are fetched one
-// after another on purpose: this is a local proxy and a burst of parallel
-// requests would compete with live traffic for no real gain.
+// Export downloads the CSV from the server in one streamed response: the
+// server pages through the table itself, so a year of history never has to be
+// parsed as JSON objects in this tab and the file has a single snapshot.
 let historyExporting = false;
 async function exportHistoryCSV() {
   // One export at a time: the palette's export command is reachable while an
-  // export is in flight, and two concurrent walks would interleave their pages
-  // and compete for the same connection.
+  // export is in flight, and a second download would race the first.
   if (historyExporting) return;
   historyExporting = true;
   const btn = document.getElementById('history-export');
   if (btn) { btn.disabled = true; btn.textContent = t('export.working'); }
   try {
-    const size = 500;
-    const params = historyQueryParams(1, size);
-    const rows = [];
-    for (let page = 1; ; page++) {
-      params.set('page', String(page));
-      // Each page read has its own timeout: a stalled response would otherwise
-      // leave the button stuck on "Exporting..." forever.
-      const controller = new AbortController();
-      const deadline = setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS);
-      let r;
-      try {
-        r = await fetch(`/api/history?${params}`, {signal: controller.signal});
-      } finally {
-        clearTimeout(deadline);
-      }
-      if (!r.ok) throw new Error(`history page ${page}: ${r.status}`);
-      const d = await r.json();
-      const items = d.items || [];
-      rows.push(...items);
-      if (items.length < size || rows.length >= (d.total || 0)) break;
-    }
-    if (!rows.length) { toast(t('export.empty')); return; }
-
-    const csv = [
-      HISTORY_CSV_COLUMNS.map(c => escapeCSV(c[0])).join(','),
-      ...rows.map(r => HISTORY_CSV_COLUMNS.map(c => escapeCSV(c[1](r))).join(',')),
-    ].join('\n');
-
-    // The BOM is what makes Excel read the file as UTF-8 instead of the local
-    // codepage, which otherwise mangles non-ASCII model and error text.
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `routatic-proxy-history-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast(t('export.ok').replace('{n}', rows.length));
+    // Snapshot the filters once: the user may change them while the request
+    // is in flight, and the export must keep the scope they asked for.
+    const params = historyQueryParams(1, 1);
+    params.delete('page');
+    params.delete('size');
+    const url = `/api/history/export?${params}`;
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`history export: ${r.status}`);
+    // A JSON reply means there was nothing to export; handing it to the browser
+    // as a .csv download would save a JSON error page under a CSV name.
+    const type = r.headers.get('Content-Type') || '';
+    if (!type.startsWith('text/csv')) throw new Error(`unexpected content type: ${type}`);
+    // The server sends an attachment, so the browser's own download manager
+    // owns the file: no full copy in JS memory, no object URL to revoke.
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `routatic-proxy-history-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
   } catch (e) {
     toast(t('export.fail'));
     console.error('CSV export failed:', e);

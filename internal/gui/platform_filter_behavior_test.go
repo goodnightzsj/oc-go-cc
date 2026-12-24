@@ -391,7 +391,6 @@ func TestPlatformBehaviorRejectsUnfinishedChecks(t *testing.T) {
 }
 
 const historyCSVExportScopeScript = platformBehaviorDOMScript + `
-context.Blob = require('node:buffer').Blob;
 async function checks() {
   const get = id => document.getElementById(id);
   get('provider-filter').value = 'opencode-go';
@@ -400,55 +399,50 @@ async function checks() {
   get('status-filter').value = 'true';
   get('history-start').value = '2026-09-01';
   currentSort = {field:'start_time',dir:'desc'};
-  const urls = [];
-  let releaseFirst;
-  let csvBlob;
-  let revoked;
-  let downloads = 0;
-  URL.createObjectURL = blob => {csvBlob = blob; return 'blob:synthetic-csv'};
-  URL.revokeObjectURL = url => {revoked = url};
+  const calls = [];
+  let release;
+  let clicks = [];
   document.createElement = tag => {
     assert.equal(tag,'a');
-    return {click(){downloads++}};
+    return {set href(v){this._href=v},get href(){return this._href},download:'',click(){clicks.push({href:this._href,download:this.download})}};
   };
   fetch = raw => {
     const url = new URL(raw,'http://synthetic.invalid');
-    assert.equal(url.pathname,'/api/history');
-    urls.push(url);
-    const page = Number(url.searchParams.get('page'));
-    const rows = Array.from({length:page === 1 ? 500 : 1},(_,index)=>({
-      id:'synthetic-' + page + '-' + index,
-      provider:url.searchParams.get('provider'),model:'shared-model',details_known:true,success:true,
-    }));
-    const response = {ok:true,json:async()=>({items:rows,total:501})};
-    return page === 1 ? new Promise(resolve=>{releaseFirst=()=>resolve(response)}) : Promise.resolve(response);
+    calls.push(url);
+    return new Promise(resolve=>{release=()=>resolve({
+      ok:true,status:200,
+      headers:{get:name=>name === 'Content-Type' ? 'text/csv; charset=utf-8' : null},
+      text:async()=>'\uFEFFid,model\n1,shared-model\n',
+    })});
   };
   const exporting = exportHistoryCSV();
-  assert.equal(urls.length,1,'the second page must wait for the first response');
+  assert.equal(calls.length,1,'one request, not a page walk');
+  assert.equal(calls[0].pathname,'/api/history/export');
+  assert.equal(calls[0].searchParams.get('provider'),'opencode-go');
+  assert.equal(calls[0].searchParams.get('model'),'shared-model');
+  assert.equal(calls[0].searchParams.get('search'),'original search');
+  assert.equal(calls[0].searchParams.get('sort'),'start_time');
+  assert.equal(calls[0].searchParams.has('page'),false,'the server streams every page itself');
   assert.equal(get('history-export').disabled,true);
-  assert.equal(urls[0].searchParams.get('provider'),'opencode-go');
-  assert.equal(urls[0].searchParams.get('size'),'500');
   get('provider-filter').value = 'commandcode';
   get('model-filter').value = 'different-model';
   get('history-search').value = 'changed search';
   get('status-filter').value = 'false';
   get('history-start').value = '2026-09-02';
   currentSort = {field:'duration_ms',dir:'asc'};
-  releaseFirst();
+  release();
   await exporting;
-  assert.equal(urls.length,2);
-  assert.equal(urls[1].searchParams.get('page'),'2');
-  assert.equal(urls[1].searchParams.get('provider'),'opencode-go','CSV must not mix platforms when filters change between pages');
-  urls.forEach(url=>url.searchParams.delete('page'));
-  assert.equal(urls[1].search,urls[0].search,'all filters and sort order must stay fixed for the export');
-  assert.ok(csvBlob instanceof Blob);
-  const csv = await csvBlob.text();
-  assert.equal(csv.trim().split('\n').length,502,'the CSV must include its header and all 501 selected rows');
-  assert.ok(csv.includes('opencode-go'));
-  assert.ok(!csv.includes('commandcode'));
-  assert.equal(downloads,1);
-  assert.equal(revoked,'blob:synthetic-csv');
+  assert.equal(calls.length,1,'changing filters mid-export must not start another request');
+  assert.equal(calls[0].searchParams.get('provider'),'opencode-go','CSV must keep the platform scope it was started with');
+  assert.equal(clicks.length,1,'the download link is clicked once');
+  assert.equal(clicks[0].href,'/api/history/export?'+calls[0].searchParams.toString(),'the download is the server attachment, not a JS-built blob');
+  assert.ok(/^routatic-proxy-history-\d{4}-\d{2}-\d{2}\.csv$/.test(clicks[0].download),'download keeps the dated file name');
   assert.equal(get('history-export').disabled,false);
   assert.equal(get('provider-filter').value,'commandcode','export must not revert the user selection');
+  // A JSON error page served in place of the CSV must not be saved as a CSV.
+  clicks = [];
+  fetch = raw => Promise.resolve({ok:true,status:200,headers:{get:()=> 'application/json'},text:async()=>'{"error":"x"}'});
+  await exportHistoryCSV();
+  assert.equal(clicks.length,0,'an unexpected content type must not trigger a download');
 }
 ` + platformBehaviorRunScript

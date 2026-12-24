@@ -225,3 +225,66 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The History tab re-renders its pager, count and advanced-filter badge on
+// every 3s poll; #history-count and #history-advanced-count are aria-live, so
+// an identical text must not be assigned again (a screen reader would repeat
+// it). The same holds for the summary cells on a metric switch.
+func TestHistoryLiveRegionsSkipIdenticalTextWrites(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watchText = id => {
+    const el = get(id);
+    let writes = 0;
+    let text = el.textContent;
+    Object.defineProperty(el, 'textContent', {configurable: true, get: () => text, set: v => { writes++; text = String(v); }});
+    return () => writes;
+  };
+  historyTotal = 120; historySize = 50; historyPage = 2;
+  renderHistoryPager();
+  let pageWrites = watchText('history-pageinfo');
+  renderHistoryPager();
+  renderHistoryPager();
+  assert.equal(pageWrites(), 0, 'an unchanged page counter must not be rewritten');
+  historyPage = 3;
+  renderHistoryPager();
+  assert.equal(pageWrites(), 1, 'a changed page counter is rewritten');
+  historyPage = 2;
+
+  const countWrites = watchText('history-count');
+  allHistory = [];
+  renderHistory();
+  const afterFirst = countWrites();
+  assert.equal(afterFirst, 1, 'first render writes the count');
+  renderHistory();
+  renderHistory();
+  assert.equal(countWrites(), 1, 'an identical count is not rewritten (aria-live would repeat)');
+
+  const advWrites = watchText('history-advanced-count');
+  syncAdvancedFilters(false);
+  const advAfterFirst = advWrites();
+  syncAdvancedFilters(false);
+  syncAdvancedFilters(false);
+  assert.equal(advWrites(), advAfterFirst, 'an unchanged advanced-filter count is not rewritten');
+  get('model-filter').value = 'm1';
+  syncAdvancedFilters(false);
+  assert.equal(advWrites(), advAfterFirst + 1, 'a new advanced filter updates the count');
+  get('model-filter').value = '';
+
+  const summary = {
+    total_requests: 2, success_rows: 2, success_rate: 1,
+    total_tokens: 10, input_tokens: 6, output_tokens: 4,
+    cache_read_tokens: 0, cache_creation_tokens: 0,
+    cost_usd: 0.1, unknown_cost_requests: 0,
+    models: [], providers: [], scenarios: [],
+  };
+  renderHistorySummary(summary);
+  const reqWrites = watchText('history-summary-requests');
+  renderHistorySummary(summary);
+  assert.equal(reqWrites(), 0, 'an identical summary cell is not rewritten');
+  renderHistorySummary({...summary, total_requests: 3});
+  assert.equal(reqWrites(), 1, 'a changed summary cell is rewritten');
+}
+`+platformBehaviorRunScript)
+}

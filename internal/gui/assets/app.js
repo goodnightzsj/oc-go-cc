@@ -3686,7 +3686,9 @@ function resetHistoryFilters(refresh = true) {
 function syncAdvancedFilters(reveal = true) {
   const count = ['model-filter', 'scenario-filter', 'streaming-filter', 'cost-source-filter', 'min-tokens-filter']
     .filter(id => document.getElementById(id)?.value.trim()).length;
-  document.getElementById('history-advanced-count').textContent = count ? String(count) : '';
+  const countEl = document.getElementById('history-advanced-count');
+  const next = count ? String(count) : '';
+  if (countEl && countEl.textContent !== next) countEl.textContent = next;
   if (reveal && count) document.getElementById('history-advanced-filters').open = true;
 }
 
@@ -3803,7 +3805,7 @@ function renderHistorySummary(summary) {
   lastHistorySummary = summary;
   const set = (id, value) => {
     const el = document.getElementById(id);
-    if (el) el.textContent = value;
+    if (el && el.textContent !== value) el.textContent = value;
   };
   set('history-summary-requests', Number(summary.total_requests || 0).toLocaleString('en-US'));
   set('history-summary-success', Number(summary.success_rows || 0) > 0
@@ -3928,13 +3930,15 @@ function renderHistoryPager() {
   // "2 / 9". role=status announces the new page after a click, and the
   // aria-label names what the numbers count.
   if (pageInfo) {
-    pageInfo.setAttribute('role', 'status');
-    pageInfo.setAttribute('aria-label', t('history.pageLabel').replace('{page}', String(historyPage)).replace('{total}', String(max)));
-    pageInfo.textContent = currentLang === 'zh' ? `第 ${historyPage} / ${max} 页` : `Page ${historyPage} / ${max}`;
+    const label = t('history.pageLabel').replace('{page}', String(historyPage)).replace('{total}', String(max));
+    if (pageInfo.getAttribute?.('role') !== 'status') pageInfo.setAttribute('role', 'status');
+    if (pageInfo.getAttribute?.('aria-label') !== label) pageInfo.setAttribute('aria-label', label);
+    const text = currentLang === 'zh' ? `第 ${historyPage} / ${max} 页` : `Page ${historyPage} / ${max}`;
+    if (pageInfo.textContent !== text) pageInfo.textContent = text;
   }
   // The total is stated once, in the page heading's #history-count. Repeating
   // it here read as two different numbers ("1,670 entries" / "1,670 records").
-  if (pageTotal) pageTotal.textContent = '';
+  if (pageTotal && pageTotal.textContent !== '') pageTotal.textContent = '';
   if (prev) prev.disabled = historyPage <= 1;
   if (next) next.disabled = historyPage >= max;
   // The loaded page can differ from the one asked for (a shrinking result set
@@ -3982,8 +3986,9 @@ function renderHistory() {
   const staleTip = document.getElementById('history-token-tip');
   if (staleTip) staleTip.style.display = 'none';
   const tbody = document.getElementById('history-tbody');
-  document.getElementById('history-count').textContent =
-    historyTotal + t(historyTotal === 1 ? 'status.countOne' : 'status.count') + (historyHasFilters() ? t('status.filtered') : '');
+  const countText = historyTotal + t(historyTotal === 1 ? 'status.countOne' : 'status.count') + (historyHasFilters() ? t('status.filtered') : '');
+  const countEl = document.getElementById('history-count');
+  if (countEl && countEl.textContent !== countText) countEl.textContent = countText;
 
   if (allHistory.length === 0) {
     tbody.innerHTML = '<tr><td colspan="10" class="empty-state">' + (historyHasFilters()

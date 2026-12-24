@@ -1,0 +1,69 @@
+package gui
+
+import "testing"
+
+// The overview polls every 3s and re-runs these four renderers with the same
+// answer. Each used to rebuild its subtree unconditionally: the charts lost
+// keyboard focus on their scrub slider and rebound every listener, the daily
+// spend and platform health rows churned their buttons. An unchanged answer
+// must leave the DOM untouched; a changed one must still redraw.
+func TestOverviewRenderersSkipIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watch = id => {
+    const root = get(id);
+    let writes = 0;
+    let html = root.innerHTML;
+    Object.defineProperty(root, 'innerHTML', {configurable: true, get: () => html, set: v => { writes++; html = String(v); }});
+    return () => writes;
+  };
+
+  // --- request trend chart ---
+  const points = [
+    {date:'2026-09-20',requests:10,error_requests:1,input_tokens:100,output_tokens:10,cache_read_tokens:5,cache_creation_tokens:1},
+    {date:'2026-09-21',requests:20,error_requests:0,input_tokens:200,output_tokens:20,cache_read_tokens:9,cache_creation_tokens:2},
+  ];
+  AnalyticsModule.renderRequestTrend(points, 'overview-request-trend');
+  let writes = watch('overview-request-trend');
+  AnalyticsModule.renderRequestTrend(points, 'overview-request-trend');
+  AnalyticsModule.renderRequestTrend(points.map(p => ({...p})), 'overview-request-trend');
+  assert.equal(writes(), 0, 'an identical request trend must not rewrite the chart');
+  AnalyticsModule.renderRequestTrend(points.map((p, i) => i === 1 ? {...p, requests: 21} : p), 'overview-request-trend');
+  assert.equal(writes(), 1, 'a changed request trend redraws the chart');
+
+  // --- token trend chart ---
+  AnalyticsModule.renderTokenLines(points, 'overview-token-trend');
+  writes = watch('overview-token-trend');
+  AnalyticsModule.renderTokenLines(points, 'overview-token-trend');
+  AnalyticsModule.renderTokenLines(points.map(p => ({...p})), 'overview-token-trend');
+  assert.equal(writes(), 0, 'an identical token trend must not rewrite the chart');
+  AnalyticsModule.renderTokenLines(points.map((p, i) => i === 1 ? {...p, input_tokens: 201} : p), 'overview-token-trend');
+  assert.equal(writes(), 1, 'a changed token trend redraws the chart');
+
+  // --- platform health rows ---
+  const providers = [
+    {provider:'opencode-go', requests:10, known_requests:10, success_rate:1, avg_latency_ms:100, fallback_rate:0},
+    {provider:'cline-pass', requests:5, known_requests:5, success_rate:0.8, avg_latency_ms:200, fallback_rate:10},
+  ];
+  const breakers = {'opencode-go/glm-5.2': 'closed', 'cline-pass/deepseek-v4-pro': 'open'};
+  AnalyticsModule.renderPlatformHealth(providers, breakers);
+  writes = watch('platform-health-rows');
+  AnalyticsModule.renderPlatformHealth(providers, breakers);
+  AnalyticsModule.renderPlatformHealth(providers.map(p => ({...p})), {...breakers});
+  assert.equal(writes(), 0, 'an identical platform health list must not rewrite the rows');
+  AnalyticsModule.renderPlatformHealth(providers, {...breakers, 'cline-pass/deepseek-v4-pro': 'half_open'});
+  assert.equal(writes(), 1, 'a breaker state change rewrites the rows');
+
+  // --- daily spend bars ---
+  const days = [{date:'2026-09-21', cost_usd:1, requests:2}, {date:'2026-09-22', cost_usd:2, requests:3}];
+  AnalyticsModule.renderDailySpend(days);
+  writes = watch('daily-spend-bars');
+  AnalyticsModule.renderDailySpend(days);
+  AnalyticsModule.renderDailySpend(days.map(d => ({...d})));
+  assert.equal(writes(), 0, 'an identical daily spend must not rewrite the bars');
+  AnalyticsModule.renderDailySpend(days.map((d, i) => i === 1 ? {...d, cost_usd: 3} : d));
+  assert.equal(writes(), 1, 'a changed daily spend rewrites the bars');
+}
+`+platformBehaviorRunScript)
+}

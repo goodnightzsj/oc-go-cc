@@ -8899,7 +8899,7 @@ const AnalyticsModule = {
     // still accumulating, so it is marked like the hourly trend's in-progress
     // bar rather than read as a finished day's total.
     const todayKey = utcDateInputValue(new Date());
-    bars.innerHTML = items.map((point, index) => {
+    const barsHtml = items.map((point, index) => {
       const cost = costs[index];
       const pct = max > 0 ? Math.max(cost > 0 ? 3 : 0, cost / max * 100) : 0;
       const label = String(point.date || '').slice(5);
@@ -8911,6 +8911,10 @@ const AnalyticsModule = {
         <span class="daily-bar-label">${escapeHtml(label)}${today ? '*' : ''}</span>
       </div>`;
     }).join('');
+    if (bars.innerHTML !== barsHtml) {
+      bars.innerHTML = barsHtml;
+      this.thinDailyLabels(bars, items.length);
+    }
     // A single recorded day has no shape to read - one bar is just a block. The
     // row is still drawn so the date axis stays honest, but it is marked sparse
     // and the caption carries the total, which is the figure a reader actually
@@ -8926,7 +8930,6 @@ const AnalyticsModule = {
     // The chart is a shape at that density; exact figures stay on the tooltip
     // and in the period table below, so thinning labels costs no information.
     // Every Nth column keeps its pair, and N grows as the columns narrow.
-    this.thinDailyLabels(bars, items.length);
     if (note) {
       if (sparse && recorded === 1) {
         note.textContent = t('analytics.dailySpendSingle')
@@ -8971,7 +8974,7 @@ const AnalyticsModule = {
       if (own.some(([, state]) => state === 'half_open')) return { state: 'half_open', label: t('health.breakerHalf'), className: 'is-warn' };
       return { state: 'closed', label: t('health.breakerClosed'), className: 'is-ok' };
     };
-    rows.innerHTML = items.map(item => {
+    const rowsHtml = items.map(item => {
       const provider = item.provider || 'unknown';
       const known = Number(item.known_requests || 0);
       const rate = Number(item.success_rate || 0);
@@ -9005,6 +9008,7 @@ const AnalyticsModule = {
         <div class="platform-health-meta" title="${escapeHtml(generationThroughputHint(item, item.tokens_per_second))}">${escapeHtml(meta.join(' · '))}</div>
       </div>`;
     }).join('');
+    if (rows.innerHTML !== rowsHtml) rows.innerHTML = rowsHtml;
   },
 
   renderDistribution(containerId, items, valueKey, dimension) {
@@ -9248,7 +9252,9 @@ const AnalyticsModule = {
     const chart = this.chartGrid(points, width, height, inset, max, value => fmtTok(Math.round(value)));
     const lines = visible.map(item => `<polyline class="usage-chart-line ${item.className}" points="${points.map((point,index) => `${chart.x(index)},${chart.y(point[item.key])}`).join(' ')}"></polyline>`).join('');
     const dots = visible.map(item => points.map((point,index) => item.key === 'requests' || Number(point[item.key] || 0) > 0 ? `<circle class="usage-chart-point ${item.className}" cx="${chart.x(index)}" cy="${chart.y(point[item.key])}" r="${item.key === 'requests' ? 3 : 2.6}"></circle>` : '').join('')).join('');
-    root.innerHTML = `<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('analytics.requestTrend'))}">${chart.markup}${lines}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.requests'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
+    const markup = `<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('analytics.requestTrend'))}">${chart.markup}${lines}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.requests'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
+    if (root.innerHTML === markup) return;
+    root.innerHTML = markup;
     this.bindChartLegend(root, containerId, series, () => this.renderRequestTrend(points, containerId));
     bindPlotTooltip(root.querySelector('.usage-chart-stage'), root.querySelector('.chart-tip'), {
       pointCount: points.length,
@@ -9303,7 +9309,9 @@ const AnalyticsModule = {
     const rateLine = showRate ? `<polyline class="usage-chart-line is-cache-rate" points="${points.map((point,index)=>`${chart.x(index)},${rateY(rate(point))}`).join(' ')}"></polyline>` : '';
     const dots = visibleTokens.map(item => points.map((point,index)=>Number(point[item.key]||0)>0?`<circle class="usage-chart-point ${item.className}" cx="${chart.x(index)}" cy="${chart.y(point[item.key])}" r="2.6"></circle>`:'').join('')).join('');
     const rightAxis = showRate ? [0,25,50,75,100].map(value=>`<text class="usage-axis-label is-rate" x="${width-inset.right+8}" y="${rateY(value)+3}">${value}%</text>`).join('') : '';
-    root.innerHTML=`<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('analytics.tokenTrend'))}">${chart.markup}${rightAxis}${lines}${rateLine}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.totalTokens'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
+    const markup=`<div class="usage-chart-stage"><div class="usage-chart-legend">${this.chartLegend(series, visible)}</div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('analytics.tokenTrend'))}">${chart.markup}${rightAxis}${lines}${rateLine}${dots}<g class="usage-chart-cursor" aria-hidden="true"><line class="usage-chart-crosshair" y1="${inset.top}" y2="${inset.top+chart.plotH}"></line>${visible.map(item=>`<circle class="usage-chart-cursor-point ${item.className}" r="4"></circle>`).join('')}</g><rect class="usage-chart-scrub" x="${inset.left}" y="${inset.top}" width="${chart.plotW}" height="${chart.plotH}" tabindex="0" role="slider" aria-label="${escapeHtml(t('analytics.totalTokens'))}" aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="1"></rect></svg><div class="chart-tip" id="${containerId}-tip"></div></div>`;
+    if (root.innerHTML === markup) return;
+    root.innerHTML = markup;
     this.bindChartLegend(root, containerId, series, () => this.renderTokenLines(points, containerId));
     bindPlotTooltip(root.querySelector('.usage-chart-stage'),root.querySelector('.chart-tip'),{
       pointCount: points.length,

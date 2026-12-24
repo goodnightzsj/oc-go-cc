@@ -858,11 +858,11 @@ func scanRequests(rows *sql.Rows) ([]history.RequestRecord, error) {
 			success.Valid && (success.Int64 == 0 || success.Int64 == 1)
 		rec.OutcomeKnown = rec.OutcomeKnown && success.Valid && (success.Int64 == 0 || success.Int64 == 1)
 		rec.Duration = time.Duration(rec.Duration) * time.Millisecond
+		// The sample is returned verbatim (its zero-length and short forms
+		// are still stored data; TokensPerSecond withholds the rate for them).
+		// scanRequestRow treats the same columns the same way.
 		if generationStart.Valid || generationDuration.Valid || generationOutput.Valid {
 			rec.GenerationSample = &metrics.GenerationSample{FirstOutputMs: generationStart.Int64, DurationMs: generationDuration.Int64, OutputTokens: generationOutput.Int64}
-			if !generationStart.Valid || !generationDuration.Valid || !generationOutput.Valid || !rec.ValidGenerationSample() {
-				return nil, fmt.Errorf("invalid stored generation sample for request %q", rec.ID)
-			}
 		}
 
 		records = append(records, rec)
@@ -968,11 +968,16 @@ func scanRequestRow(rows *sql.Rows) (history.RequestRecord, error) {
 		success.Valid && (success.Int64 == 0 || success.Int64 == 1)
 	rec.OutcomeKnown = rec.OutcomeKnown && success.Valid && (success.Int64 == 0 || success.Int64 == 1)
 	rec.Duration = time.Duration(rec.Duration) * time.Millisecond
+	// 26 production rows written on 2026-10-25 to 2026-11-20 carry
+	// generation_duration_ms = 0 (from before Insert refused zero-length
+	// spans). Failing the read for them took the whole query down: every
+	// /api/history page and CSV export that touched one returned 500. A
+	// stored sample is data, not a contract to enforce on the way out: keep
+	// it whenever any of the columns is present, and let the derived rate
+	// columns apply their own validity rules (GenerationTokensPerSecond
+	// returns nil for a zero span).
 	if generationStart.Valid || generationDuration.Valid || generationOutput.Valid {
 		rec.GenerationSample = &metrics.GenerationSample{FirstOutputMs: generationStart.Int64, DurationMs: generationDuration.Int64, OutputTokens: generationOutput.Int64}
-		if !generationStart.Valid || !generationDuration.Valid || !generationOutput.Valid || !rec.ValidGenerationSample() {
-			return rec, fmt.Errorf("invalid stored generation sample for request %q", rec.ID)
-		}
 	}
 	return rec, nil
 }

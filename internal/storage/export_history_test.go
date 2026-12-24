@@ -169,3 +169,54 @@ func TestExportHistoryHonorsCancellation(t *testing.T) {
 		t.Fatalf("walk kept going after cancellation: seen=%d, want 3", seen)
 	}
 }
+
+// 26 production rows written between 2026-10-25 and 2026-11-20 carry a zero
+// generation span from before Insert refused them. Reading them used to fail
+// the whole query with "invalid stored generation sample", so every history
+// page and CSV export that touched them returned 500. The row must come back
+// with only the unmeasurable sample dropped, and the export must still walk
+// the remaining rows in order.
+func TestExportHistorySkipsUnusableStoredGenerationSample(t *testing.T) {
+	db := newCostTestDB(t)
+	repo := NewRequests(db)
+	at := time.Date(2026, 11, 20, 3, 30, 31, 929374307, time.UTC)
+	for i, id := range []string{"ok-1", "corrupt", "ok-2"} {
+		rec := history.RequestRecord{ID: id, Model: "m", Provider: "p", StartTime: at.Add(time.Duration(i) * time.Minute),
+			Duration: 4 * time.Second, Streaming: true, Success: true, OutputTokens: 12, DetailsKnown: true, OutcomeKnown: true, Attempt: 1}
+		if err := repo.Insert(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The zero span that Insert refuses today could only be written by the
+	// older writer; reproduce that stored state directly.
+	if _, err := db.DB().Exec(`UPDATE requests SET generation_first_output_ms = 4102, generation_duration_ms = 0, generation_output_tokens = 4 WHERE id = 'corrupt'`); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err := repo.Query(t.Context(), RequestQuery{})
+	if err != nil || total != 3 || len(rows) != 3 {
+		t.Fatalf("Query = %d rows (total %d), err = %v; want all 3 rows", len(rows), total, err)
+	}
+	for _, rec := range rows {
+		if rec.ID != "corrupt" {
+			continue
+		}
+		// A zero-length stored sample is data, not an error: it comes back as
+		// stored, and the rate columns still withhold a rate from it.
+		if rec.GenerationSample == nil || rec.GenerationSample.DurationMs != 0 {
+			t.Fatalf("stored sample changed: %+v", rec.GenerationSample)
+		}
+		if rec.GenerationTokensPerSecond() != nil {
+			t.Fatalf("zero-length sample produced a rate: %v", *rec.GenerationTokensPerSecond())
+		}
+	}
+	var exported []string
+	if err := repo.ExportHistory(t.Context(), RequestQuery{SortBy: "start_time", SortOrder: "asc"}, func(rec history.RequestRecord) bool {
+		exported = append(exported, rec.ID)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(exported) != 3 || exported[0] != "ok-1" || exported[1] != "corrupt" || exported[2] != "ok-2" {
+		t.Fatalf("exported = %v, want ok-1, corrupt, ok-2", exported)
+	}
+}

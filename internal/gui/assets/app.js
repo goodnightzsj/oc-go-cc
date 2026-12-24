@@ -447,6 +447,7 @@ const TRANSLATIONS = {
     'setting.activeSiteUnrestricted': 'Not restricted',
     'setting.activeSiteHint': 'Routes every request through the selected platform.',
     'setting.trustForwardedFor': 'Trust X-Forwarded-For',
+    'setting.trustForwardedForHint': 'Only enable behind a reverse proxy that overwrites X-Forwarded-For; otherwise clients can choose their own rate-limit bucket.',
     'setting.rateLimit': 'Rate limit (requests/minute; a negative value disables)',
     'setting.activeSiteUnavailable': 'Add an API key in Settings first.',
     'setting.activeSiteNotShown': 'Active platform "{site}" is not offered here, so these views show all platforms.',
@@ -1249,6 +1250,7 @@ const TRANSLATIONS = {
     'setting.activeSiteUnrestricted': '不限制',
     'setting.activeSiteHint': '所有请求都走选中的平台。',
     'setting.trustForwardedFor': '信任 X-Forwarded-For',
+    'setting.trustForwardedForHint': '仅在会覆盖 X-Forwarded-For 的反向代理之后启用；否则客户端可以自行选择限流分桶。',
     'setting.rateLimit': '限流（次/分钟，负值即关闭）',
     'setting.activeSiteUnavailable': '请先在设置里填写 API 密钥。',
     'setting.activeSiteNotShown': '当前平台「{site}」未在此列出，各视图按全部平台展示。',
@@ -1653,6 +1655,11 @@ function applyTranslations() {
   });
   document.querySelectorAll('[data-i18n-aria-label]').forEach(el => {
     el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria-label')));
+  });
+  // Tooltips written in markup (e.g. the Performance Health header) follow the
+  // language too; title="..." with data-i18n-title is rewritten here.
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = t(el.getAttribute('data-i18n-title'));
   });
   // Update <option> labels (data-i18n-option)
   document.querySelectorAll('[data-i18n-option]').forEach(el => {

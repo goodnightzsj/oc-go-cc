@@ -63,3 +63,36 @@ func TestGroupAndDialogAriaLabelsAreLocalized(t *testing.T) {
 		t.Errorf("aria-label without data-i18n-aria-label: %s", match)
 	}
 }
+
+// The two remaining static title attributes in the markup were English-only
+// tooltips. applyTranslations now rewrites title from data-i18n-title, and
+// these two carry it.
+func TestStaticTitleTooltipsAreLocalized(t *testing.T) {
+	page, err := assets.ReadFile("assets/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := assets.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{
+		`title="Health" data-i18n-title="perf.th.health"`,
+		`data-i18n-title="setting.trustForwardedForHint"`,
+	} {
+		if !strings.Contains(string(page), marker) {
+			t.Errorf("index.html missing localized title: %s", marker)
+		}
+	}
+	if !strings.Contains(string(app), "el.title = t(el.getAttribute('data-i18n-title'));") {
+		t.Error("applyTranslations must rewrite title from data-i18n-title")
+	}
+	for _, lang := range []string{"en", "zh"} {
+		keys := translationKeys(t, string(app), lang)
+		for _, key := range []string{"perf.th.health", "setting.trustForwardedForHint"} {
+			if !keys[key] {
+				t.Errorf("%s table is missing %s", lang, key)
+			}
+		}
+	}
+}

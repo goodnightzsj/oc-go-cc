@@ -70,7 +70,7 @@
           <option value="" data-i18n-option="filter.allProviders">All platforms</option>
           <option value="opencode-go">OpenCode Go</option><option value="commandcode">CommandCode</option><option value="cline-pass">ClinePass</option><option value="workbuddy">WorkBuddy</option>
         </select>
-        <div class="metric-segment range-segment" id="overview-range" role="group" aria-label="Dashboard range">
+        <div class="metric-segment range-segment" id="overview-range" role="group" aria-label="Dashboard range" data-i18n-aria-label="filter.dashboardRange">
           <button type="button" data-days="7" class="active" data-i18n="analytics.last7d">Last 7 days</button>
           <button type="button" data-days="30" data-i18n="analytics.last30d">Last 30 days</button>
           <button type="button" data-days="90" data-i18n="analytics.last90d">Last 90 days</button>
@@ -136,7 +136,7 @@
     </section>
     <div class="insight-toolbar analytics-breakdown-toolbar">
       <span data-i18n="history.distribution">Distribution details</span>
-      <div class="metric-segment" id="overview-breakdown-metric" role="group" aria-label="Dashboard distribution metric">
+      <div class="metric-segment" id="overview-breakdown-metric" role="group" aria-label="Dashboard distribution metric" data-i18n-aria-label="history.distribution">
         <button type="button" data-metric="requests" class="active" data-i18n="analytics.requests">Upstream attempts</button>
         <button type="button" data-metric="tokens" data-i18n="analytics.totalTokens">Tokens</button>
         <button type="button" data-metric="cost" data-i18n="analytics.cost">Cost</button>
@@ -168,9 +168,9 @@
       </div>
       <p class="page-meta scope-note" data-i18n="history.localScope">Statistics use records kept by this instance, including synced bills and local estimates. Direct-to-platform traffic may not be recorded here.</p>
       <p id="history-error" hidden role="alert" style="color:var(--ui-red)"></p>
-      <div class="history-filter-band" aria-label="History filters">
+      <div class="history-filter-band" aria-label="History filters" data-i18n-aria-label="history.filterBand">
         <div class="history-search-wrap">
-          <input type="search" id="history-search" placeholder="Search requests..." data-i18n-placeholder="history.searchPlaceholder" aria-label="Search history" class="history-filter-input">
+          <input type="search" id="history-search" placeholder="Search requests..." data-i18n-placeholder="history.searchPlaceholder" aria-label="Search history" data-i18n-aria-label="a11y.searchHistory" class="history-filter-input">
           <span class="history-shortcut" aria-hidden="true">⌘F</span>
         </div>
         <div class="history-date-range" id="history-date-range">
@@ -216,7 +216,7 @@
         <button type="button" class="btn btn-small" id="history-reset" data-i18n="filter.reset">Reset</button>
         <details class="history-columns-menu" id="history-columns-menu">
           <summary class="btn btn-small"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg><span data-i18n="history.columns">Columns</span></summary>
-          <div class="history-columns-list" id="history-columns-list" role="group" aria-label="Visible columns"></div>
+          <div class="history-columns-list" id="history-columns-list" role="group" aria-label="Visible columns" data-i18n-aria-label="a11y.visibleColumns"></div>
         </details>
       </div>
       <details class="history-advanced-filters" id="history-advanced-filters">
@@ -237,7 +237,7 @@
         <label><span data-i18n="filter.minTokens">Min tokens</span><select class="filter-select" id="min-tokens-filter" aria-label="Minimum tokens" data-i18n-aria-label="filter.minTokens"><option value="" data-i18n-option="filter.anyTokens">Any size</option><option value="32768">≥ 32K</option><option value="65536">≥ 64K</option><option value="131072">≥ 128K</option><option value="262144">≥ 256K</option><option value="524288">≥ 512K</option><option value="1048576">≥ 1M</option></select></label>
         </div>
       </details>
-      <div class="history-summary-band" aria-label="Filtered history summary">
+      <div class="history-summary-band" aria-label="Filtered history summary" data-i18n-aria-label="history.filterBand">
         <div class="history-summary-metrics">
           <div><span data-i18n="history.filteredRequests">Filtered attempts</span><strong id="history-summary-requests">--</strong></div>
           <div><span data-i18n="history.successRate">Attempt success rate</span><strong id="history-summary-success">--</strong></div>
@@ -278,7 +278,7 @@
       <details class="history-distribution">
         <summary data-i18n="history.distribution">Distribution details</summary>
         <div class="insight-toolbar">
-          <div class="metric-segment" id="history-breakdown-metric" role="group" aria-label="History distribution metric">
+          <div class="metric-segment" id="history-breakdown-metric" role="group" aria-label="History distribution metric" data-i18n-aria-label="history.distribution">
             <button type="button" data-metric="tokens" class="active" data-i18n="analytics.totalTokens">Tokens</button>
             <button type="button" data-metric="cost" data-i18n="analytics.cost">Cost</button>
             <button type="button" data-metric="requests" data-i18n="analytics.requests">Upstream attempts</button>
@@ -301,7 +301,7 @@
           <h3 class="modal-title" id="catalog-modal-title" data-i18n="catalog.title">Available models</h3>
           <div class="text-xs text-[#98989d] mt-1" id="catalog-modal-subtitle"></div>
         </div>
-        <button type="button" class="modal-close" id="catalog-modal-close" aria-label="Close modal">
+        <button type="button" class="modal-close" id="catalog-modal-close" aria-label="Close modal" data-i18n-aria-label="a11y.closeModal">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -313,7 +313,7 @@
           <select id="catalog-platform-filter" class="filter-select" aria-label="Filter by platform" data-i18n-aria-label="catalog.filterPlatform">
             <option value="" data-i18n-option="filter.allProviders">All platforms</option>
           </select>
-          <input id="catalog-search" type="search" class="filter-select flex-1" placeholder="Filter models..." data-i18n-placeholder="catalog.searchPlaceholder" aria-label="Filter models">
+          <input id="catalog-search" type="search" class="filter-select flex-1" placeholder="Filter models..." data-i18n-placeholder="catalog.searchPlaceholder" aria-label="Filter models" data-i18n-aria-label="a11y.filterModels">
           <button type="button" class="btn btn-primary btn-small" id="btn-catalog-resync" data-i18n="btn.refreshCatalog">Refresh catalog</button>
         </div>
         <div id="catalog-model-list" class="catalog-model-list"></div>
@@ -326,7 +326,7 @@
     <div class="modal-content">
       <div class="modal-header">
         <h3 class="modal-title" id="test-modal-title" data-i18n="test.title">Quick Model Test</h3>
-        <button type="button" class="modal-close" id="test-modal-close" aria-label="Close modal">
+        <button type="button" class="modal-close" id="test-modal-close" aria-label="Close modal" data-i18n-aria-label="a11y.closeModal">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -344,7 +344,7 @@
           <button type="button" class="btn btn-primary" id="btn-test-send" data-i18n="test.send">Send</button>
         </div>
         <div class="relative mb-3">
-          <textarea id="test-prompt" placeholder="Enter your prompt..." rows="4" data-i18n-placeholder="test.promptPlaceholder" aria-label="Test prompt" class="w-full px-3 py-3 border border-[#48484a] rounded-md bg-[#1c1c1e] text-[#f5f5f7] text-xs font-inherit resize-y min-h-[80px] outline-none focus:border-[#6366f1] focus:shadow-[0_0_0_3px_rgba(99,102,241,0.25)] select-text"></textarea>
+          <textarea id="test-prompt" placeholder="Enter your prompt..." rows="4" data-i18n-placeholder="test.promptPlaceholder" aria-label="Test prompt" data-i18n-aria-label="a11y.testPrompt" class="w-full px-3 py-3 border border-[#48484a] rounded-md bg-[#1c1c1e] text-[#f5f5f7] text-xs font-inherit resize-y min-h-[80px] outline-none focus:border-[#6366f1] focus:shadow-[0_0_0_3px_rgba(99,102,241,0.25)] select-text"></textarea>
           <div class="test-history-hint absolute bottom-2 right-2 flex gap-1 opacity-60" id="test-history-hint"></div>
         </div>
         <div class="test-response" id="test-response">
@@ -558,16 +558,16 @@
           <div class="model-picker-popover" id="fallback-add-popover" hidden>
             <div class="model-picker-search">
               <input type="search" id="fallback-add-search" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="fallback-add-list" aria-autocomplete="list"
-                     placeholder="Search models or platforms…" aria-label="Search models"
+                     placeholder="Search models or platforms…" aria-label="Search models" data-i18n-aria-label="a11y.searchModels"
                      oninput="FallbackModule.filterPicker(this.value)"
                      onkeydown="FallbackModule.onPickerKeydown(event)">
             </div>
-            <ul class="model-picker-list" id="fallback-add-list" role="listbox" aria-label="Available models"></ul>
+            <ul class="model-picker-list" id="fallback-add-list" role="listbox" aria-label="Available models" data-i18n-aria-label="a11y.availableModels"></ul>
           </div>
         </div>
         <p class="page-meta" id="fallback-add-hint" role="note"></p>
       </div>
-      <ul class="fallback-chain" id="fallback-chain" aria-label="Fallback chain models">
+      <ul class="fallback-chain" id="fallback-chain" aria-label="Fallback chain models" data-i18n-aria-label="a11y.fallbackChain">
         <li class="empty-state" data-i18n="fallback.empty">No models configured</li>
       </ul>
       <p class="page-meta" id="fallback-status" role="status" aria-live="polite"></p>
@@ -604,7 +604,7 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 10h18"></path></svg>
             <span id="analytics-date-label" data-i18n="filter.dateRange">Date range</span>
           </button>
-          <div class="date-range-popover" id="analytics-date-popover" role="dialog" aria-label="Analytics date range" hidden>
+          <div class="date-range-popover" id="analytics-date-popover" role="dialog" aria-label="Analytics date range" data-i18n-aria-label="filter.dateRange" hidden>
             <div class="date-range-fields">
               <label><span data-i18n="filter.startDate">Start date</span><input type="text" id="analytics-start-display" inputmode="numeric" placeholder="YYYY-MM-DD" autocomplete="off"></label>
               <span aria-hidden="true">→</span>
@@ -623,7 +623,7 @@
         </div>
         <div class="usage-granularity">
           <span data-i18n="analytics.granularity">Granularity</span>
-          <div class="metric-segment" id="analytics-granularity" role="group" aria-label="Usage granularity">
+          <div class="metric-segment" id="analytics-granularity" role="group" aria-label="Usage granularity" data-i18n-aria-label="analytics.granularity">
             <button type="button" data-granularity="hour" data-i18n="analytics.hour">Hour</button>
             <button type="button" data-granularity="day" class="active" data-i18n="analytics.day">Day</button>
           </div>
@@ -670,7 +670,7 @@
 
       <div class="insight-toolbar analytics-breakdown-toolbar">
         <span data-i18n="history.distribution">Distribution details</span>
-        <div class="metric-segment" id="analytics-breakdown-metric" role="group" aria-label="Analytics distribution metric">
+        <div class="metric-segment" id="analytics-breakdown-metric" role="group" aria-label="Analytics distribution metric" data-i18n-aria-label="history.distribution">
           <button type="button" data-metric="tokens" class="active" data-i18n="analytics.totalTokens">Tokens</button>
           <button type="button" data-metric="cost" data-i18n="analytics.cost">Cost</button>
           <button type="button" data-metric="requests" data-i18n="analytics.requests">Upstream attempts</button>
@@ -724,7 +724,7 @@
       <div id="quota-links" class="analytics-controls"></div>
 
       <div id="quota-go">
-      <div class="metric-band metric-grid usage-metrics quota-metrics" id="quota-go-summary" aria-label="OpenCode Go quota summary">
+      <div class="metric-band metric-grid usage-metrics quota-metrics" id="quota-go-summary" aria-label="OpenCode Go quota summary" data-i18n-aria-label="a11y.quotaSummary">
         <div class="metric-cell">
           <div class="metric-label" data-i18n="quota.bottleneck">Tightest window</div>
           <div class="metric-value" id="quota-bottleneck">--</div>

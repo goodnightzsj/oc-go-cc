@@ -1,0 +1,65 @@
+package gui
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The remaining static aria-labels on group/region landmarks and dialog
+// controls were English in both languages: a Chinese reader's screen reader
+// still announced "History filters", "Close modal", "Search history". Each
+// now carries data-i18n-aria-label pointing at a key in both tables.
+func TestGroupAndDialogAriaLabelsAreLocalized(t *testing.T) {
+	page, err := assets.ReadFile("assets/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := assets.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{
+		`class="history-filter-band" aria-label="History filters" data-i18n-aria-label="history.filterBand"`,
+		`class="history-summary-band" aria-label="Filtered history summary" data-i18n-aria-label="history.filterBand"`,
+		`id="history-search" placeholder="Search requests..." data-i18n-placeholder="history.searchPlaceholder" aria-label="Search history" data-i18n-aria-label="a11y.searchHistory"`,
+		`id="history-columns-list" role="group" aria-label="Visible columns" data-i18n-aria-label="a11y.visibleColumns"`,
+		`id="catalog-modal-close" aria-label="Close modal" data-i18n-aria-label="a11y.closeModal"`,
+		`id="catalog-search" type="search" class="filter-select flex-1" placeholder="Filter models..." data-i18n-placeholder="catalog.searchPlaceholder" aria-label="Filter models" data-i18n-aria-label="a11y.filterModels"`,
+		`id="test-modal-close" aria-label="Close modal" data-i18n-aria-label="a11y.closeModal"`,
+		`data-i18n-placeholder="test.promptPlaceholder" aria-label="Test prompt" data-i18n-aria-label="a11y.testPrompt"`,
+		`placeholder="Search models or platforms…" aria-label="Search models" data-i18n-aria-label="a11y.searchModels"`,
+		`id="fallback-add-list" role="listbox" aria-label="Available models" data-i18n-aria-label="a11y.availableModels"`,
+		`id="fallback-chain" aria-label="Fallback chain models" data-i18n-aria-label="a11y.fallbackChain"`,
+		`id="analytics-date-popover" role="dialog" aria-label="Analytics date range" data-i18n-aria-label="filter.dateRange"`,
+		`id="analytics-granularity" role="group" aria-label="Usage granularity" data-i18n-aria-label="analytics.granularity"`,
+		`id="quota-go-summary" aria-label="OpenCode Go quota summary" data-i18n-aria-label="a11y.quotaSummary"`,
+		`id="overview-range" role="group" aria-label="Dashboard range" data-i18n-aria-label="filter.dashboardRange"`,
+		`id="overview-breakdown-metric" role="group" aria-label="Dashboard distribution metric" data-i18n-aria-label="history.distribution"`,
+		`id="history-breakdown-metric" role="group" aria-label="History distribution metric" data-i18n-aria-label="history.distribution"`,
+		`id="analytics-breakdown-metric" role="group" aria-label="Analytics distribution metric" data-i18n-aria-label="history.distribution"`,
+	} {
+		if !strings.Contains(string(page), marker) {
+			t.Errorf("index.html missing localized aria-label: %s", marker)
+		}
+	}
+	for _, lang := range []string{"en", "zh"} {
+		keys := translationKeys(t, string(app), lang)
+		for _, key := range []string{"a11y.closeModal", "a11y.searchHistory", "a11y.filterModels", "a11y.testPrompt",
+			"a11y.searchModels", "a11y.availableModels", "a11y.fallbackChain", "a11y.quotaSummary",
+			"a11y.visibleColumns", "history.filterBand", "filter.dashboardRange"} {
+			if !keys[key] {
+				t.Errorf("%s table is missing %s", lang, key)
+			}
+		}
+	}
+	// Every element still carrying a literal aria-label in the markup must be
+	// the one that is rewritten by script (the theme toggle) or carry a
+	// data-i18n-aria-label of its own; a new static label fails here.
+	for _, match := range regexp.MustCompile(`<[^>]*\baria-label="[^"]+"[^>]*>`).FindAllString(string(page), -1) {
+		if strings.Contains(match, "data-i18n-aria-label") || strings.Contains(match, `id="btn-theme-toggle"`) {
+			continue
+		}
+		t.Errorf("aria-label without data-i18n-aria-label: %s", match)
+	}
+}

@@ -6639,12 +6639,17 @@ function renderCommandDataResults(q) {
     .filter(r => `${r.model || ''} ${r.id || ''} ${r.error_msg || ''}`.toLowerCase().includes(q))
     .slice(0, 4);
   const parts = [];
+  // Rows are rebuilt on every keystroke, so they get stable ids for
+  // aria-activedescendant (the combobox points at the selected option by id;
+  // without one the selection was never announced). Index-based ids restart
+  // at zero on each keystroke, which is fine because the list is replaced.
+  let rowIndex = 0;
   if (modelRows.length) {
     // The group heading is a presentational caption, not an option: inside
     // role=listbox a non-option child is announced as stray text.
     parts.push(`<div class="command-group-label" role="presentation">${escapeHtml(t('cmd.dataModels'))}</div>`);
     for (const m of modelRows) {
-      parts.push(`<div class="command-item command-item-data" role="option" data-action="filter-model" data-model="${escapeHtml(m.model)}" data-provider="${escapeHtml(m.provider)}">
+      parts.push(`<div class="command-item command-item-data" role="option" id="cmd-data-${rowIndex++}" data-action="filter-model" data-model="${escapeHtml(m.model)}" data-provider="${escapeHtml(m.provider)}">
         <span class="command-item-label"><code>${escapeHtml(m.model)}</code></span>
         <span class="command-item-meta">${escapeHtml(providerLabel(m.provider))}${m.requests ? ` · ${m.requests.toLocaleString('en-US')} ${escapeHtml(t('analytics.requests'))}` : ''}</span>
       </div>`);
@@ -6655,7 +6660,7 @@ function renderCommandDataResults(q) {
     for (const r of recent) {
       const ok = r.outcome_known === false ? 'unknown' : (r.success ? 'ok' : 'fail');
       const label = r.model || t('detail.unknown');
-      parts.push(`<div class="command-item command-item-data" role="option" data-action="open-request" data-id="${escapeHtml(r.id || '')}">
+      parts.push(`<div class="command-item command-item-data" role="option" id="cmd-data-${rowIndex++}" data-action="open-request" data-id="${escapeHtml(r.id || '')}">
         <span class="command-item-label"><span class="recent-dot is-${ok}" aria-hidden="true"></span>${escapeHtml(label)}</span>
         <span class="command-item-meta">${escapeHtml(fmtRelativeTime(r.start_time))}</span>
       </div>`);

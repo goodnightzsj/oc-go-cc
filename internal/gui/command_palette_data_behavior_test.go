@@ -84,6 +84,10 @@ async function checks() {
     {id: 'req-1', model: 'global:deepseek-v4.1-flash', provider: 'workbuddy', success: true, outcome_known: true, start_time: new Date().toISOString()},
   ]}};
   updateCommandList('deepseek');
+  const ids = [...dynamic.innerHTML.matchAll(/<div[^>]*role="option"[^>]*>/g)].map(m => (m[0].match(/ id="([^"]+)"/) || [])[1]);
+  assert.ok(ids.length >= 2, 'model and request rows are listed');
+  assert.ok(ids.every(id => id), 'every option needs an id for aria-activedescendant: ' + JSON.stringify(ids));
+  assert.equal(new Set(ids).size, ids.length, 'option ids are unique within the list');
   const labels = [...dynamic.innerHTML.matchAll(/<div[^>]*class="command-group-label"[^>]*>/g)].map(m => m[0]);
   assert.equal(labels.length, 2, 'both group headings are present');
   for (const tag of labels) assert.ok(tag.includes('role="presentation"'), 'a listbox child that is not an option must be presentational: ' + tag);

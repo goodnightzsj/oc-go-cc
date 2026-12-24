@@ -4435,7 +4435,13 @@ const HISTORY_CSV_COLUMNS = [
 // whole history, not just the page currently on screen. Pages are fetched one
 // after another on purpose: this is a local proxy and a burst of parallel
 // requests would compete with live traffic for no real gain.
+let historyExporting = false;
 async function exportHistoryCSV() {
+  // One export at a time: the palette's export command is reachable while an
+  // export is in flight, and two concurrent walks would interleave their pages
+  // and compete for the same connection.
+  if (historyExporting) return;
+  historyExporting = true;
   const btn = document.getElementById('history-export');
   if (btn) { btn.disabled = true; btn.textContent = t('export.working'); }
   try {
@@ -4444,7 +4450,16 @@ async function exportHistoryCSV() {
     const rows = [];
     for (let page = 1; ; page++) {
       params.set('page', String(page));
-      const r = await fetch(`/api/history?${params}`);
+      // Each page read has its own timeout: a stalled response would otherwise
+      // leave the button stuck on "Exporting..." forever.
+      const controller = new AbortController();
+      const deadline = setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS);
+      let r;
+      try {
+        r = await fetch(`/api/history?${params}`, {signal: controller.signal});
+      } finally {
+        clearTimeout(deadline);
+      }
       if (!r.ok) throw new Error(`history page ${page}: ${r.status}`);
       const d = await r.json();
       const items = d.items || [];
@@ -4472,6 +4487,7 @@ async function exportHistoryCSV() {
     toast(t('export.fail'));
     console.error('CSV export failed:', e);
   } finally {
+    historyExporting = false;
     if (btn) { btn.disabled = false; btn.textContent = t('export.csv'); }
   }
 }

@@ -88,6 +88,10 @@ func requestedProvider(r *http.Request) (string, error) {
 
 // Summary returns high-level KPIs and breakdowns.
 func (h *AnalyticsHandler) Summary(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	provider, err := requestedProvider(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -277,6 +281,10 @@ func (h *AnalyticsHandler) summaryBetween(ctx context.Context, from, to time.Tim
 
 // TokenTrend returns daily token/request aggregates.
 func (h *AnalyticsHandler) TokenTrend(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	provider, err := requestedProvider(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

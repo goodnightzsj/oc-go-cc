@@ -13,15 +13,18 @@ import (
 // method.
 func TestReadOnlyHandlersAnswerMethodsWith405(t *testing.T) {
 	s := &Server{}
+	ah := &AnalyticsHandler{}
 	for name, handler := range map[string]http.HandlerFunc{
-		"/api/metrics":          s.handleMetrics,
-		"/api/perf/models":      s.handlePerformance,
-		"/api/perf/aggregate":   s.handlePerformanceAggregate,
-		"/api/prices":           s.handlePrices,
-		"/api/history":          s.handleHistory,
-		"/api/history/summary":  s.handleHistorySummary,
-		"/api/history/channels": s.handleHistoryChannels,
-		"/api/history/export":   s.handleHistoryExport,
+		"/api/analytics/summary":      ah.Summary,
+		"/api/analytics/tokens/trend": ah.TokenTrend,
+		"/api/metrics":                s.handleMetrics,
+		"/api/perf/models":            s.handlePerformance,
+		"/api/perf/aggregate":         s.handlePerformanceAggregate,
+		"/api/prices":                 s.handlePrices,
+		"/api/history":                s.handleHistory,
+		"/api/history/summary":        s.handleHistorySummary,
+		"/api/history/channels":       s.handleHistoryChannels,
+		"/api/history/export":         s.handleHistoryExport,
 	} {
 		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
 			rec := httptest.NewRecorder()

@@ -9042,7 +9042,7 @@ const AnalyticsModule = {
         ? t('analytics.showingTop').replace('{n}', String(visible.length)).replace('{total}', String(normalized.length))
         : '';
     }
-    root.innerHTML = visible.map(item => {
+    const rows = visible.map(item => {
       const rawLabel = dimension === 'model' ? item.model : item.provider;
       const name = !rawLabel || rawLabel === 'unknown' ? t('detail.unknown') : rawLabel;
       const label = dimension === 'provider' ? providerLabel(rawLabel)
@@ -9059,6 +9059,9 @@ const AnalyticsModule = {
         <small title="${escapeHtml(costCoverageNote(item))}">${meta}${incompleteCost ? '' : ` · ${share.toFixed(1)}%`}</small>
       </button>`;
     }).join('');
+    // Re-written on every 3s overview poll; skip the DOM write when nothing
+    // changed so keyboard focus on a drill-down row survives the poll.
+    if (root.innerHTML !== rows) root.innerHTML = rows;
   },
 
   fillTrend(points, params = this.queryParams()) {

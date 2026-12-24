@@ -320,3 +320,30 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// renderHistoryPager calls syncViewState every 3s poll; when the serialized
+// view already matches what is stored, no localStorage write is issued.
+func TestSyncViewStateSkipsIdenticalStoreWrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  localStorage.removeItem(VIEW_STATE_KEY);
+  historyTotal = 450; historySize = 50; historyPage = 2;
+  const realSet = localStorage.setItem;
+  let writes = 0;
+  localStorage.setItem = (k, v) => { writes++; realSet(k, v); };
+  renderHistoryPager();
+  const first = writes;
+  assert.equal(first, 1, 'first poll writes the view state');
+  renderHistoryPager();
+  renderHistoryPager();
+  assert.equal(writes, first, 'identical view state must not be rewritten');
+  historyPage = 3;
+  renderHistoryPager();
+  assert.equal(writes, first + 1, 'a changed page rewrites the view state');
+  localStorage.setItem = realSet;
+  localStorage.removeItem(VIEW_STATE_KEY);
+  historyPage = 1;
+}
+`+platformBehaviorRunScript)
+}

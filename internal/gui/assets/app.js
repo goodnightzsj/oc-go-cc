@@ -2666,9 +2666,17 @@ function buildViewState() {
 
 // syncViewState persists the current view. Called on every change; the store is
 // small and a read-modify-write of one key is cheaper than tracking dirty flags.
+// The history poll calls it every 3s via renderHistoryPager, so an unchanged
+// serialized view skips the write; the signature is compared against what is
+// actually in the store, so an external write or a failed one is never masked.
 function syncViewState() {
   if (suppressViewStateSync) return;
-  writeSavedView(buildViewState());
+  const state = buildViewState();
+  const json = JSON.stringify(state);
+  try {
+    if (localStorage.getItem(VIEW_STATE_KEY) === json) return;
+  } catch (_) {}
+  writeSavedView(state);
 }
 
 // The tab name is the only thing in the URL. Keeping it there costs nothing and

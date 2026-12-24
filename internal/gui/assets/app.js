@@ -2314,7 +2314,7 @@ const PerfModule = {
       return 0;
     });
 
-    tbody.innerHTML = sorted.map(row => {
+    const rowsHtml = sorted.map(row => {
       const known = row.success != null && row.failed != null ? Number(row.success) + Number(row.failed) : 0;
       const successRate = known > 0 ? (row.success / known * 100).toFixed(1) : null;
       // Latency columns are labelled without a unit because they hold a
@@ -2335,6 +2335,9 @@ const PerfModule = {
         </tr>
       `;
     }).join('');
+    // Polled every 6s; the rows are drill-down buttons, so an identical answer
+    // must not replace them and drop keyboard focus.
+    if (tbody.innerHTML !== rowsHtml) tbody.innerHTML = rowsHtml;
     this.renderSummary(sorted);
   },
 
@@ -2354,8 +2357,9 @@ const PerfModule = {
     const guide = document.getElementById('perf-guide');
     if (!root) return;
     if (!rows || !rows.length) {
-      root.hidden = true; root.innerHTML = '';
-      if (guide) { guide.hidden = true; guide.innerHTML = ''; }
+      root.hidden = true;
+      if (root.innerHTML !== '') root.innerHTML = '';
+      if (guide) { guide.hidden = true; if (guide.innerHTML !== '') guide.innerHTML = ''; }
       return;
     }
     let samples = 0, success = 0, failed = 0, latencyWeighted = 0;
@@ -2371,24 +2375,26 @@ const PerfModule = {
     const avg = samples > 0 ? Math.round(latencyWeighted / samples) : null;
     const level = successLevel(rate);
     root.hidden = false;
-    root.innerHTML = `
+    const summaryHtml = `
       <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.modelsCount'))}</span><strong>${fmt(rows.length)}</strong></div>
       <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.samples'))}</span><strong>${fmt(samples)}</strong></div>
       <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('history.successRate'))}</span><strong class="${level.text}">${rate == null ? '—' : rate.toFixed(1) + '%'}</strong></div>
       <div class="perf-summary-cell"><span class="metric-label">${escapeHtml(t('perf.weightedAvg'))}</span><strong class="${this.getLatencyClass(avg)}">${avg == null ? '—' : escapeHtml(fmtDuration(avg))}</strong></div>
     `;
+    if (root.innerHTML !== summaryHtml) root.innerHTML = summaryHtml;
     if (guide) {
       const p50 = this.weightedPercentile(rows, 'p50_ms');
       const p90 = this.weightedPercentile(rows, 'p90_ms');
       const p99 = this.weightedPercentile(rows, 'p99_ms');
       guide.hidden = false;
-      guide.innerHTML = [
+      const guideHtml = [
         ['P50', p50, 'perf.p50Hint'],
         ['P90', p90, 'perf.p90Hint'],
         ['P99', p99, 'perf.p99Hint'],
       ].map(([label, value, hint]) => `
         <div><strong>${label}</strong><b class="perf-guide-value">${value == null ? '—' : escapeHtml(fmtDuration(value))}</b><span>${escapeHtml(t(hint))}</span></div>
       `).join('');
+      if (guide.innerHTML !== guideHtml) guide.innerHTML = guideHtml;
     }
   },
 

@@ -187,3 +187,41 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The Performance tab refreshes every 6s; its rows are drill-down buttons
+// (drill-row, tabindex=0). An identical answer must leave the table, the
+// summary strip and the percentile guide untouched.
+func TestPerformanceTablesSkipIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watch = id => {
+    const root = get(id);
+    let writes = 0;
+    let html = root.innerHTML;
+    Object.defineProperty(root, 'innerHTML', {configurable: true, get: () => html, set: v => { writes++; html = String(v); }});
+    return () => writes;
+  };
+  lastCircuitBreakers = null;
+  PerfModule.sortField = 'count';
+  PerfModule.sortDir = 'desc';
+  PerfModule.data = [
+    {provider:'opencode-go', model:'perfect', count:10, success:10, failed:0, avg_ms:900, p50_ms:800, p90_ms:900, p99_ms:950},
+    {provider:'opencode-go', model:'shaky', count:10, success:8, failed:2, avg_ms:900, p50_ms:800, p90_ms:900, p99_ms:950},
+  ];
+  PerfModule.render();
+  const bodyWrites = watch('perf-tbody');
+  const summaryWrites = watch('perf-summary');
+  const guideWrites = watch('perf-guide');
+  PerfModule.render();
+  PerfModule.render();
+  assert.equal(bodyWrites(), 0, 'an identical perf table must not rewrite the rows');
+  assert.equal(summaryWrites(), 0, 'an identical perf summary must not be rewritten');
+  assert.equal(guideWrites(), 0, 'an identical perf guide must not be rewritten');
+  PerfModule.data = [{...PerfModule.data[0], success: 9, failed: 1}, PerfModule.data[1]];
+  PerfModule.render();
+  assert.equal(bodyWrites(), 1, 'a changed perf row rewrites the table');
+  assert.equal(summaryWrites(), 1, 'a changed success rate rewrites the summary');
+}
+`+platformBehaviorRunScript)
+}

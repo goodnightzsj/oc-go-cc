@@ -6675,14 +6675,19 @@ commandInput?.addEventListener('keydown', function(e) {
     closeCommandPalette();
     return;
   }
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    // The palette is a combobox over a listbox (role=option rows with
+    // aria-activedescendant), so Home/End belong to the same set of keys as
+    // the arrows: first or last match without walking a long result list.
     const items = visibleCommandItems();
     if (items.length === 0) return;
     e.preventDefault();
     const current = items.findIndex(item => item.classList.contains('selected'));
     const next = e.key === 'ArrowDown'
       ? (current < 0 ? 0 : Math.min(items.length - 1, current + 1))
-      : (current < 0 ? items.length - 1 : Math.max(0, current - 1));
+      : e.key === 'ArrowUp'
+      ? (current < 0 ? items.length - 1 : Math.max(0, current - 1))
+      : e.key === 'Home' ? 0 : items.length - 1;
     selectCommandItem(items[next]);
     return;
   }

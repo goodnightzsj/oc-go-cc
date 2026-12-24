@@ -36,6 +36,10 @@ func modelPerfFromFields(model string, count int64, avg, p50, p90, p99, min, max
 }
 
 func (s *Server) handlePerformance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	provider, err := requestedProvider(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -114,6 +118,10 @@ func (s *Server) handlePerformance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePerformanceAggregate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	provider, err := requestedProvider(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

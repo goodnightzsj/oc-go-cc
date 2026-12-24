@@ -484,7 +484,11 @@ type metricsResponse struct {
 	CircuitBreakers map[string]string `json:"circuit_breakers,omitempty"`
 }
 
-func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	var snap metrics.Snapshot
 	if s.met != nil {
 		snap = s.met.GetSnapshot()

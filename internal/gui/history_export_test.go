@@ -3,10 +3,10 @@ package gui
 import (
 	"encoding/csv"
 	"fmt"
-	"strconv"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"

@@ -199,3 +199,45 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The pulse plot is an SVG rebuilt on every 3s overview poll; an identical
+// histogram must leave it alone, and the aria-label is only rewritten when
+// its text actually changes.
+func TestPulsePlotSkipsIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const now = Date.UTC(2026, 11, 23, 1, 30, 0);
+  Date.now = () => now;
+  const minute = 60000;
+  const minuteLabel = ms => new Date(ms).toISOString().slice(0, 16) + ':00Z';
+  const activity = [{minute: minuteLabel(now), count: 4}, {minute: minuteLabel(now - 3 * minute), count: 1}];
+  const items = [
+    {id:'a', start_time:new Date(now - 20*1000).toISOString(), start_unix_ms:now - 20*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true},
+  ];
+  const plot = get('glance-pulse-plot');
+  let writes = 0;
+  let html = plot.innerHTML;
+  Object.defineProperty(plot, 'innerHTML', {configurable: true, get: () => html, set: v => { writes++; html = String(v); }});
+  let labelWrites = 0;
+  let label = plot.getAttribute('aria-label') || '';
+  const oldSet = plot.setAttribute.bind(plot);
+  plot.setAttribute = (k, v) => { if (k === 'aria-label') labelWrites++; oldSet(k, v); label = String(v); };
+  renderOverviewPulse(items, activity);
+  assert.equal(writes, 1, 'first draw writes the pulse svg');
+  assert.equal(labelWrites, 1, 'first draw writes the aria-label');
+  renderOverviewPulse(items, activity);
+  renderOverviewPulse(items, activity);
+  assert.equal(writes, 1, 'an identical pulse histogram must not rewrite the svg');
+  assert.equal(labelWrites, 1, 'an unchanged aria-label is not rewritten');
+  // Same minute but a new arrival: bars change, so the svg is redrawn.
+  renderOverviewPulse(items, [{minute: minuteLabel(now), count: 5}, {minute: minuteLabel(now - 3 * minute), count: 1}]);
+  assert.equal(writes, 2, 'a changed histogram redraws the svg');
+  // An empty histogram shows the empty state once and stays put on repeats.
+  renderOverviewPulse([], []);
+  const afterEmpty = writes;
+  renderOverviewPulse([], []);
+  assert.equal(writes, afterEmpty, 'an identical empty state is not rewritten');
+}
+`+platformBehaviorRunScript)
+}

@@ -67,3 +67,32 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The History summary breakdown rows are drill-down buttons (role=button,
+// tabindex=0). They are rebuilt on a metric switch or language change; an
+// unchanged answer must not replace them and drop focus.
+func TestCompactBreakdownSkipsIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const items = [
+    {name:'m1', provider:'workbuddy', requests:5, tokens:100, cost_usd:1.5, unknown_cost_requests:0},
+    {name:'m2', provider:'opencode-go', requests:3, tokens:60, cost_usd:0.5, unknown_cost_requests:0},
+  ];
+  renderCompactBreakdown('history-model-breakdown', items, 'model');
+  const root = get('history-model-breakdown');
+  let writes = 0;
+  let html = root.innerHTML;
+  Object.defineProperty(root, 'innerHTML', {configurable: true, get: () => html, set: v => { writes++; html = String(v); }});
+  renderCompactBreakdown('history-model-breakdown', items, 'model');
+  renderCompactBreakdown('history-model-breakdown', items.map(i => ({...i})), 'model');
+  assert.equal(writes, 0, 'an identical breakdown must not rewrite the rows');
+  renderCompactBreakdown('history-model-breakdown', [{...items[0], requests:6}, items[1]], 'model');
+  assert.equal(writes, 1, 'a changed figure rewrites the rows');
+  renderCompactBreakdown('history-model-breakdown', [], 'model');
+  const afterEmpty = writes;
+  renderCompactBreakdown('history-model-breakdown', [], 'model');
+  assert.equal(writes, afterEmpty, 'an identical empty state is not rewritten');
+}
+`+platformBehaviorRunScript)
+}

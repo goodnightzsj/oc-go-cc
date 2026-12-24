@@ -3323,8 +3323,9 @@ function renderOverviewPulse(items, activity) {
   // the fallback path. Checking `items` on the histogram path would blank a
   // drawn pulse whenever the response carried activity without a recent list.
   if (!sum || (!Array.isArray(activity) && (!items || !items.length))) {
-    plot.innerHTML = `<div class="empty-state pulse-empty">${escapeHtml(t('glance.pulseEmpty'))}</div>`;
-    plot.setAttribute('aria-label', t('glance.pulseEmpty'));
+    const emptyHtml = `<div class="empty-state pulse-empty">${escapeHtml(t('glance.pulseEmpty'))}</div>`;
+    if (plot.innerHTML !== emptyHtml) plot.innerHTML = emptyHtml;
+    if (plot.getAttribute('aria-label') !== t('glance.pulseEmpty')) plot.setAttribute('aria-label', t('glance.pulseEmpty'));
     return;
   }
   const width = 520, height = 64, gap = 2;
@@ -3341,12 +3342,14 @@ function renderOverviewPulse(items, activity) {
     const barTitle = `${minuteLabel} · ${n} ${t('analytics.requests')}`;
     return `<rect class="${cls}" x="${x}" y="${y}" width="${barW.toFixed(2)}" height="${h}" rx="1.5"><title>${escapeHtml(barTitle)}</title></rect>`;
   }).join('');
-  plot.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
+  const plotHtml = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
+  if (plot.innerHTML !== plotHtml) plot.innerHTML = plotHtml;
   const latestMinute = latestSlot >= 0 ? nowMinute - (PULSE_MINUTES - 1 - latestSlot) * minute : null;
   const label = latestMinute != null
     ? t('glance.pulseTime').replace('{t}', fmtTime(new Date(latestMinute).toISOString())).replace('{n}', fmt(lastMinute))
     : t('glance.pulseNow');
-  plot.setAttribute('aria-label', `${t('glance.pulseLabel')} — ${label}`);
+  const ariaLabel = `${t('glance.pulseLabel')} — ${label}`;
+  if (plot.getAttribute('aria-label') !== ariaLabel) plot.setAttribute('aria-label', ariaLabel);
 }
 
 // Compact feed of the newest requests, fed by the compare=1 summary response.
@@ -3809,11 +3812,12 @@ function renderCompactBreakdown(id, items, dimension) {
     : Number(b[metricKey] || 0) - Number(a[metricKey] || 0));
   const top = dimension === 'provider' ? sorted : sorted.slice(0, 5);
   if (!top.length) {
-    root.innerHTML = `<span class="compact-breakdown-value">${t('analytics.noData')}</span>`;
+    const emptyHtml = `<span class="compact-breakdown-value">${t('analytics.noData')}</span>`;
+    if (root.innerHTML !== emptyHtml) root.innerHTML = emptyHtml;
     return;
   }
   const total = items.reduce((sum, item) => sum + Number(item[metricKey] || 0), 0) || 1;
-  root.innerHTML = top.map(item => {
+  const rowsHtml = top.map(item => {
     const name = !item.name || item.name === 'unknown' ? t('detail.unknown') : item.name;
     const label = item.provider ? `${name} (${item.provider})` : name;
     const value = Number(item[metricKey] || 0);
@@ -3826,6 +3830,9 @@ function renderCompactBreakdown(id, items, dimension) {
       <span class="compact-breakdown-stat" title="${escapeHtml(costCoverageNote(item))}"><strong>${fmtAggregateCost(item)}</strong><small>${t('analytics.cost')}</small></span>
     </div>`;
   }).join('');
+  // Rows are drill-down buttons (role=button, tabindex=0). A metric switch or a
+  // language change rewrites them; an unchanged answer leaves focus in place.
+  if (root.innerHTML !== rowsHtml) root.innerHTML = rowsHtml;
 }
 
 // filterHistoryByBreakdown narrows the History view to the dimension the

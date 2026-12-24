@@ -2782,6 +2782,10 @@ function cancelTabRequests(name) {
     runtimeConfigRequest?.abort();
     runtimeConfigRequest = null;
   }
+  // A fingerprint run keeps going on the server while the reader is elsewhere;
+  // its 1.5s result poll must not either. ensureLoaded() on the way back
+  // resumes the poll for a still-running job.
+  if (name === 'fingerprint') FingerprintModule.stopPolling();
   if (name === 'analytics') AnalyticsModule.cancel();
   if (name === 'quota') QuotaModule.cancel();
   if (name === 'performance') {
@@ -2809,7 +2813,7 @@ function cancelTabRequests(name) {
 
 function handleVisibilityChange() {
   if (document.hidden) {
-    for (const tab of ['overview', 'performance', 'analytics', 'quota', 'history', 'settings']) cancelTabRequests(tab);
+    for (const tab of ['overview', 'performance', 'analytics', 'quota', 'history', 'settings', 'fingerprint']) cancelTabRequests(tab);
     cancelActiveSiteRequest();
     return;
   }
@@ -2819,7 +2823,7 @@ function handleVisibilityChange() {
 document.addEventListener('visibilitychange', handleVisibilityChange);
 
 window.addEventListener('pagehide', () => {
-  for (const tab of ['overview', 'performance', 'analytics', 'quota', 'history', 'settings']) cancelTabRequests(tab);
+  for (const tab of ['overview', 'performance', 'analytics', 'quota', 'history', 'settings', 'fingerprint']) cancelTabRequests(tab);
   serviceStatusRequest?.abort();
   serviceStatusRequest = null;
   catalogAgeRequest?.abort();
@@ -8074,6 +8078,12 @@ const FingerprintModule = {
       if (st.recent) {
         const rec = st.recent.find(r => r.model === this.selectedModel());
         if (rec && !this.current) { this.current = rec; this.render(); }
+      }
+      // Coming back to the tab after a switch or a hidden period: a job that
+      // is still running needs its 1.5s poll resumed (stopPolling cancelled it
+      // when the tab went away).
+      if (this.current && this.current.status === 'running' && !this.pollTimer) {
+        this.startPolling(this.current.model || this.selectedModel());
       }
     } catch (e) {
       this.status = { error: String(e && e.message || e) };

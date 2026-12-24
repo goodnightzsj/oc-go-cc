@@ -288,3 +288,35 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The Quota tab polls every 3s; renderLocalUsage re-assigns text to the same
+// cells, and some of them are read by the quota meta live region. Identical
+// values must not be written again.
+func TestQuotaLocalUsageSkipsIdenticalTextWrites(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watchText = id => {
+    const el = get(id);
+    let writes = 0;
+    let text = el.textContent;
+    Object.defineProperty(el, 'textContent', {configurable: true, get: () => text, set: v => { writes++; text = String(v); }});
+    return () => writes;
+  };
+  QuotaModule.provider = 'opencode-go';
+  QuotaModule.localError = '';
+  QuotaModule.localView = {summary:{total_requests:5, input_tokens:10, output_tokens:20, cache_read_tokens:0, cache_creation_tokens:0, unknown_cost_requests:0, est_cost_usd:1.5}, models:[]};
+  QuotaModule.renderLocalUsage();
+  const costWrites = watchText('quota-local-cost');
+  const reqWrites = watchText('quota-local-requests');
+  QuotaModule.renderLocalUsage();
+  QuotaModule.renderLocalUsage();
+  assert.equal(costWrites(), 0, 'an identical local cost must not be rewritten');
+  assert.equal(reqWrites(), 0, 'an identical local request count must not be rewritten');
+  QuotaModule.localView = {summary:{...QuotaModule.localView.summary, total_requests:6}, models:[]};
+  QuotaModule.renderLocalUsage();
+  assert.equal(reqWrites(), 1, 'a changed local request count is rewritten');
+
+}
+`+platformBehaviorRunScript)
+}

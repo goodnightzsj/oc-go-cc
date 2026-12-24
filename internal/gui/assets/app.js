@@ -8043,6 +8043,7 @@ const FingerprintModule = {
   current: null,
   pollTimer: null,
   pollModel: null,
+  pollBusy: false,
   initialized: false,
 
   init() {
@@ -8187,14 +8188,24 @@ const FingerprintModule = {
     this.stopPolling();
     this.pollModel = model;
     this.pollTimer = setInterval(async () => {
+      // A slow response must not overlap the next tick or keep polling after
+      // the tab is gone: each read has its own deadline and stops the poll on
+      // timeout, while a still-running job is resumed by the next status read.
+      if (this.pollBusy) return;
+      this.pollBusy = true;
+      const controller = new AbortController();
+      const deadline = setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS);
       try {
-        const rec = await fetchJSON('/api/fingerprint/result?model=' + encodeURIComponent(model));
+        const rec = await fetchJSON('/api/fingerprint/result?model=' + encodeURIComponent(model), {signal: controller.signal});
         if (this.selectedModel() !== model) { this.stopPolling(); return; }
         this.current = rec;
         this.render();
         if (!rec || rec.status !== 'running') { this.stopPolling(); this.render(); }
       } catch (_) {
         this.stopPolling();
+      } finally {
+        clearTimeout(deadline);
+        this.pollBusy = false;
       }
     }, 1500);
   },

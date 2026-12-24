@@ -96,3 +96,35 @@ func TestStaticTitleTooltipsAreLocalized(t *testing.T) {
 		}
 	}
 }
+
+// The four Settings labels that stayed hard-coded English (Listen Host, Listen
+// Port, Hot Reload, Log Level) now carry data-i18n; the host/port labels reuse
+// the long-standing label.host / label.port keys, which had never been wired.
+func TestSettingsStaticLabelsAreLocalized(t *testing.T) {
+	page, err := assets.ReadFile("assets/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := assets.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{
+		`for="cfg-host" class="block text-[11px] font-medium text-[#98989d] mb-0.5" data-i18n="label.host"`,
+		`for="cfg-port" class="block text-[11px] font-medium text-[#98989d] mb-0.5" data-i18n="label.port"`,
+		`<span data-i18n="label.hotReload">Hot Reload</span>`,
+		`for="cfg-log-level" class="block text-[11px] font-medium text-[#98989d] mb-0.5" data-i18n="label.logLevel"`,
+	} {
+		if !strings.Contains(string(page), marker) {
+			t.Errorf("index.html missing localized settings label: %s", marker)
+		}
+	}
+	for _, lang := range []string{"en", "zh"} {
+		keys := translationKeys(t, string(app), lang)
+		for _, key := range []string{"label.host", "label.port", "label.hotReload", "label.logLevel"} {
+			if !keys[key] {
+				t.Errorf("%s table is missing %s", lang, key)
+			}
+		}
+	}
+}

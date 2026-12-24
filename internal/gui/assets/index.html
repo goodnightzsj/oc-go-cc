@@ -1080,11 +1080,11 @@
         <div class="config-fields">
         <div class="flex gap-2.5">
           <div class="flex-1 mb-2">
-            <label for="cfg-host" class="block text-[11px] font-medium text-[#98989d] mb-0.5">Listen Host</label>
+            <label for="cfg-host" class="block text-[11px] font-medium text-[#98989d] mb-0.5" data-i18n="label.host">Listen Host</label>
             <input type="text" id="cfg-host" placeholder="127.0.0.1" class="w-full px-2 py-1.5 text-xs border border-[#48484a] rounded bg-[#3a3a3c] text-[#f5f5f7] outline-none focus:border-[#6366f1]">
           </div>
           <div class="flex-1 mb-2">
-            <label for="cfg-port" class="block text-[11px] font-medium text-[#98989d] mb-0.5">Listen Port</label>
+            <label for="cfg-port" class="block text-[11px] font-medium text-[#98989d] mb-0.5" data-i18n="label.port">Listen Port</label>
             <input type="number" id="cfg-port" placeholder="3456" class="w-full px-2 py-1.5 text-xs border border-[#48484a] rounded bg-[#3a3a3c] text-[#f5f5f7] outline-none focus:border-[#6366f1]">
           </div>
         </div>
@@ -1096,7 +1096,7 @@
         <p id="api-keys-hint" class="text-xs text-[#98989d] mb-2" data-i18n="label.apiKeysHint">Both fields are one key pool: the single key above is used on its own when this list is empty, and leads the list when it is not. A key written in both appears once. Replace the entire list to edit masked keys.</p>
         <div class="checkbox-group mb-0">
           <label class="flex items-center gap-1.5 text-xs text-[#f5f5f7] font-normal cursor-pointer">
-            <input type="checkbox" id="cfg-hot-reload"> Hot Reload
+            <input type="checkbox" id="cfg-hot-reload"> <span data-i18n="label.hotReload">Hot Reload</span>
           </label>
         </div>
         <div class="checkbox-group mb-0">
@@ -1116,7 +1116,7 @@
         <summary data-i18n="setting.logging">Logging</summary>
         <div class="config-fields">
         <div class="mb-0">
-          <label for="cfg-log-level" class="block text-[11px] font-medium text-[#98989d] mb-0.5">Log Level</label>
+          <label for="cfg-log-level" class="block text-[11px] font-medium text-[#98989d] mb-0.5" data-i18n="label.logLevel">Log Level</label>
           <select id="cfg-log-level" class="w-full px-2 py-1.5 text-xs border border-[#48484a] rounded bg-[#3a3a3c] text-[#f5f5f7] outline-none focus:border-[#6366f1]">
             <option value="debug">debug</option>
             <option value="info" selected>info</option>

@@ -5734,7 +5734,7 @@ function initChannelCombobox() {
   input.addEventListener('keydown', event => {
     if (event.isComposing) return;
     if (event.key === 'Escape') { close(); return; }
-    if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter'].includes(event.key)) return;
     if (list.hidden) {
       if (event.key === 'Enter') return;
       open('');
@@ -5748,8 +5748,12 @@ function initChannelCombobox() {
     }
     event.preventDefault();
     if (!options.length) return;
+    // Home/End match the listbox keyboard contract the CustomSelect list and
+    // the command palette already follow.
     const next = event.key === 'ArrowDown' ? Math.min(index + 1, options.length - 1)
-      : index < 0 ? options.length - 1 : Math.max(index - 1, 0);
+      : event.key === 'ArrowUp' ? (index < 0 ? options.length - 1 : Math.max(index - 1, 0))
+      : event.key === 'Home' ? 0
+      : options.length - 1;
     options.forEach((option, i) => {
       option.classList.toggle('selected', i === next);
       option.setAttribute('aria-selected', String(i === next));

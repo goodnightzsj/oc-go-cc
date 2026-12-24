@@ -111,10 +111,10 @@
       <div class="metric-cell"><span class="metric-label" data-i18n="analytics.lastMinuteRate">Last-minute throughput</span><strong id="m-throughput">--</strong><span class="metric-note" id="m-throughput-note"></span></div>
     </div>
     <div class="glance-grid">
-      <section class="analytics-section glance-pulse" id="glance-pulse" aria-live="polite">
+      <section class="analytics-section glance-pulse" id="glance-pulse">
         <div class="glance-pulse-head">
           <span class="metric-label" data-i18n="glance.pulse">Live activity</span>
-          <span class="glance-pulse-counts" id="glance-pulse-counts"></span>
+          <span class="glance-pulse-counts" id="glance-pulse-counts" role="status" aria-live="polite"></span>
         </div>
         <div class="glance-pulse-plot" id="glance-pulse-plot" role="img" aria-label="Requests per minute, last 30 minutes" data-i18n-aria-label="glance.pulseLabel"></div>
         <div class="glance-pulse-foot"><span data-i18n="glance.ago30">30 min ago</span><span data-i18n="glance.now">now</span></div>

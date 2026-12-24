@@ -1,6 +1,9 @@
 package gui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The overview's glance band is always live, whatever the 7/30/90 window: the
 // pulse buckets the recent feed's start times into one-minute slots for the
@@ -116,6 +119,53 @@ async function checks() {
   assert.ok(part('c').includes('recent-fallback'), 'later chain slot is marked');
   assert.ok(!part('u').includes('recent-fallback'), 'unknown outcome is not marked');
   assert.ok(part('f').includes(t('detail.attempt') + ' 2'), 'tooltip names the execution number');
+}
+`+platformBehaviorRunScript)
+}
+
+// The pulse section used to carry aria-live on itself while its plot and
+// counts were rebuilt on every 3s overview poll, so a screen reader kept
+// re-announcing the same half-hour histogram. The section is now quiet; the
+// counts row is the one live region and its markup is only rewritten when the
+// numbers change.
+func TestGlancePulseLiveRegionDoesNotRewrapOnEveryPoll(t *testing.T) {
+	page := readEmbeddedAsset(t, "assets/index.html")
+	at := strings.Index(page, `id="glance-pulse"`)
+	if at < 0 {
+		t.Fatal("glance-pulse section is missing")
+	}
+	open := strings.LastIndex(page[:at], "<")
+	close := strings.Index(page[at:], ">") + at
+	if tag := page[open : close+1]; strings.Contains(tag, "aria-live") {
+		t.Errorf("the rebuilt pulse section must not be a live region: %s", tag)
+	}
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const now = Date.UTC(2026, 11, 23, 1, 30, 0);
+  Date.now = () => now;
+  const counts = get('glance-pulse-counts');
+  let writes = 0;
+  let html = '';
+  Object.defineProperty(counts, 'innerHTML', {
+    get: () => html,
+    set: v => { writes++; html = String(v); },
+  });
+  const items = [
+    {id:'a', start_time:new Date(now - 20*1000).toISOString(), start_unix_ms:now - 20*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true},
+    {id:'b', start_time:new Date(now - 5*60000).toISOString(), start_unix_ms:now - 5*60000, provider:'workbuddy', model:'m1', success:true, outcome_known:true},
+  ];
+  renderOverviewPulse(items);
+  assert.equal(writes, 1, 'first draw writes the counts row');
+  // Same data, same minute: an unchanged poll must not touch the live region.
+  renderOverviewPulse(items);
+  renderOverviewPulse(items);
+  assert.equal(writes, 1, 'identical polls must not rewrite the live counts row');
+  // A new arrival changes the numbers and therefore the markup.
+  items.push({id:'c', start_time:new Date(now - 10*1000).toISOString(), start_unix_ms:now - 10*1000, provider:'workbuddy', model:'m1', success:true, outcome_known:true});
+  renderOverviewPulse(items);
+  assert.equal(writes, 2, 'changed numbers rewrite the row');
+  assert.ok(html.includes('<strong>3</strong>'), 'the new last-minute count is shown');
 }
 `+platformBehaviorRunScript)
 }

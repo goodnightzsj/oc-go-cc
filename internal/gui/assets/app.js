@@ -3310,9 +3310,14 @@ function renderOverviewPulse(items, activity) {
   }
   const lastMinute = buckets[PULSE_MINUTES - 1];
   if (counts) {
-    counts.innerHTML = `<span>${escapeHtml(t('glance.pulseNow'))} <strong>${fmt(lastMinute)}</strong></span>`
+    // The counts row is the pulse's one live region. Write only when the
+    // markup actually changes: the overview polls every 3 seconds and a
+    // screen reader would otherwise re-announce the same two numbers on
+    // every tick.
+    const countsHtml = `<span>${escapeHtml(t('glance.pulseNow'))} <strong>${fmt(lastMinute)}</strong></span>`
       + `<span>${escapeHtml(t('glance.pulseSum'))} <strong>${fmt(sum)}</strong></span>`
       + (peak > 1 ? `<span>${escapeHtml(t('glance.pulsePeak').replace('{n}', fmt(peak)))}</span>` : '');
+    if (counts.innerHTML !== countsHtml) counts.innerHTML = countsHtml;
   }
   // The histogram is the authority when present; the feed only matters on
   // the fallback path. Checking `items` on the histogram path would blank a

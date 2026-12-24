@@ -9363,7 +9363,8 @@ const AnalyticsModule = {
   renderPeriodTable(points) {
     const body=document.getElementById('analytics-period-tbody');
     if (!body) return;
-    body.innerHTML=points.map(point=>`<tr><td>${escapeHtml(this.trendLabel(point.date))}</td><td>${Number(point.requests||0).toLocaleString('en-US')}</td><td>${Number(point.known_requests||0)>0?Number(point.error_requests||0).toLocaleString('en-US'):'—'}</td><td>${Number(point.input_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.output_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.cache_read_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.cache_creation_tokens||0).toLocaleString('en-US')}</td><td><strong>${totalUsageTokens(point).toLocaleString('en-US')}</strong></td><td title="${escapeHtml(costCoverageNote(point))}">${fmtAggregateCost(point)}</td></tr>`).join('');
+    const rowsHtml=points.map(point=>`<tr><td>${escapeHtml(this.trendLabel(point.date))}</td><td>${Number(point.requests||0).toLocaleString('en-US')}</td><td>${Number(point.known_requests||0)>0?Number(point.error_requests||0).toLocaleString('en-US'):'—'}</td><td>${Number(point.input_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.output_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.cache_read_tokens||0).toLocaleString('en-US')}</td><td>${Number(point.cache_creation_tokens||0).toLocaleString('en-US')}</td><td><strong>${totalUsageTokens(point).toLocaleString('en-US')}</strong></td><td title="${escapeHtml(costCoverageNote(point))}">${fmtAggregateCost(point)}</td></tr>`).join('');
+    if (body.innerHTML !== rowsHtml) body.innerHTML = rowsHtml;
     const count=document.getElementById('analytics-period-count');
     if (count) {
       const one = points.length === 1;
@@ -9377,12 +9378,15 @@ const AnalyticsModule = {
   renderModelTable(models, containerId = 'analytics-model-tbody') {
     const body=document.getElementById(containerId);
     if (!body) return;
-    body.innerHTML=(models||[]).map(item=>{
+    const rowsHtml=(models||[]).map(item=>{
       const prompt=Number(item.input_tokens||0)+Number(item.cache_read_tokens||0)+Number(item.cache_creation_tokens||0);
       const rate=prompt>0?Number(item.cache_read_tokens||0)/prompt*100:0;
       const tps=fmtGenerationThroughput(item.generation_tokens_per_second);
       return `<tr data-provider="${escapeHtml(item.provider || '')}" data-model="${escapeHtml(item.model || '')}" class="drill-row" tabindex="0" title="${escapeHtml(t('overview.drillHint'))}"><td><code title="${escapeHtml(item.model || '')}">${escapeHtml(item.model||t('detail.unknown'))}</code><br><small>${escapeHtml(providerLabel(item.provider))}</small></td><td>${Number(item.requests||0).toLocaleString('en-US')}</td><td>${prompt>0?rate.toFixed(1)+'%':'—'}</td><td>${totalUsageTokens(item).toLocaleString('en-US')}</td><td title="${escapeHtml(generationThroughputHint(item, item.tokens_per_second))}">${tps}</td><td title="${escapeHtml(costCoverageNote(item))}">${fmtAggregateCost(item)}</td></tr>`;
     }).join('') || `<tr><td colspan="6" class="empty-state">${t('analytics.noData')}</td></tr>`;
+    // Polled every 3s; the rows are drill-down buttons, so an identical answer
+    // must not replace them and drop keyboard focus.
+    if (body.innerHTML !== rowsHtml) body.innerHTML = rowsHtml;
   },
 
   // Shows where each platform's prices came from and when they were fetched.
@@ -9398,7 +9402,7 @@ const AnalyticsModule = {
     const names = Object.keys(tables).sort();
     if (!names.length) {
       root.hidden = true;
-      tbody.innerHTML = '';
+      if (tbody.innerHTML !== '') tbody.innerHTML = '';
       if (meta) meta.textContent = '';
       return;
     }
@@ -9418,10 +9422,12 @@ const AnalyticsModule = {
         <td>${live ? escapeHtml(fmtAge(Math.max(0, (Date.now() - new Date(state.refreshed_at).getTime()) / 1000))) : '—'}</td>
       </tr>`;
     }).join('');
-    tbody.innerHTML = rows;
+    // loadPrices re-renders from cache on every analytics poll; write only on change.
+    if (tbody.innerHTML !== rows) tbody.innerHTML = rows;
     if (meta) {
       const live = names.filter(n => tables[n]?.live && tables[n]?.refreshed_at).length;
-      meta.textContent = t('analytics.priceTablesMeta').replace('{live}', String(live)).replace('{total}', String(names.length));
+      const metaText = t('analytics.priceTablesMeta').replace('{live}', String(live)).replace('{total}', String(names.length));
+      if (meta.textContent !== metaText) meta.textContent = metaText;
     }
   },
 

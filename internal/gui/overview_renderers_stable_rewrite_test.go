@@ -130,3 +130,60 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The Analytics tab re-renders on every 3s poll while it is visible. Its model
+// rows are drill-down buttons (tabindex=0) and the period/price tables are
+// plain rows; an identical answer must leave each table alone.
+func TestAnalyticsTablesSkipIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watch = id => {
+    const root = get(id);
+    let writes = 0;
+    let html = root.innerHTML;
+    Object.defineProperty(root, 'innerHTML', {configurable: true, get: () => html, set: v => { writes++; html = String(v); }});
+    return () => writes;
+  };
+  const models = [
+    {model:'m1', provider:'workbuddy', requests:5, input_tokens:10, output_tokens:20, cache_read_tokens:3, cache_creation_tokens:1, cost_usd:1.5, unknown_cost_requests:0},
+    {model:'m2', provider:'opencode-go', requests:3, input_tokens:5, output_tokens:7, cost_usd:0.5, unknown_cost_requests:0},
+  ];
+  AnalyticsModule.renderModelTable(models);
+  let writes = watch('analytics-model-tbody');
+  AnalyticsModule.renderModelTable(models);
+  AnalyticsModule.renderModelTable(models.map(m => ({...m})));
+  assert.equal(writes(), 0, 'an identical model table must not rewrite the rows');
+  AnalyticsModule.renderModelTable(models.map((m, i) => i === 0 ? {...m, requests: 6} : m));
+  assert.equal(writes(), 1, 'a changed model row rewrites the table');
+
+  const points = [
+    {date:'2026-09-20',requests:10,error_requests:1,known_requests:10,input_tokens:100,output_tokens:10,cache_read_tokens:5,cache_creation_tokens:1,cost_usd:1,unknown_cost_requests:0},
+    {date:'2026-09-21',requests:20,error_requests:0,known_requests:20,input_tokens:200,output_tokens:20,cache_read_tokens:9,cache_creation_tokens:2,cost_usd:2,unknown_cost_requests:0},
+  ];
+  AnalyticsModule.renderPeriodTable(points);
+  writes = watch('analytics-period-tbody');
+  AnalyticsModule.renderPeriodTable(points);
+  AnalyticsModule.renderPeriodTable(points.map(p => ({...p})));
+  assert.equal(writes(), 0, 'an identical period table must not rewrite the rows');
+  AnalyticsModule.renderPeriodTable(points.map((p, i) => i === 1 ? {...p, requests: 21} : p));
+  assert.equal(writes(), 1, 'a changed period row rewrites the table');
+
+  const prices = {tables: {workbuddy: {rules: 12, reference_only: true}, 'opencode-go': {rules: 30, live: true, refreshed_at: new Date().toISOString()}}};
+  AnalyticsModule.renderPriceTables(prices);
+  writes = watch('price-tables-tbody');
+  let metaWrites = 0;
+  const meta = get('price-tables-meta');
+  const oldText = Object.getOwnPropertyDescriptor(meta, 'textContent');
+  let metaText = meta.textContent;
+  Object.defineProperty(meta, 'textContent', {configurable: true, get: () => metaText, set: v => { metaWrites++; metaText = String(v); }});
+  AnalyticsModule.renderPriceTables(prices);
+  AnalyticsModule.renderPriceTables({tables: {...prices.tables}});
+  assert.equal(writes(), 0, 'an identical price table must not rewrite the rows');
+  assert.equal(metaWrites, 0, 'an identical price meta line is not rewritten');
+  AnalyticsModule.renderPriceTables({tables: {...prices.tables, workbuddy: {rules: 13, reference_only: true}}});
+  assert.equal(writes(), 1, 'a changed price table rewrites the rows');
+  if (oldText) Object.defineProperty(meta, 'textContent', oldText);
+}
+`+platformBehaviorRunScript)
+}

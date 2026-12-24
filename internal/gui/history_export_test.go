@@ -215,3 +215,43 @@ func TestHandleHistoryExportPagesPastTheFirstThousand(t *testing.T) {
 		t.Fatalf("rows = %d, want header + 1001 (the export must keep paging past the first page)", len(rows))
 	}
 }
+
+// A storage failure before any row arrives must be a plain 500, not a CSV
+// with an error message in it. Dropping the requests table makes the export
+// query fail at prepare/step time, before the first record is decoded.
+func TestHandleHistoryExportStorageFailureIs500NotCSV(t *testing.T) {
+	db, err := storage.Open(storage.Config{DatabasePath: filepath.Join(t.TempDir(), "export.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.DB().Exec(`DROP TABLE requests`); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	(&Server{storage: db}).handleHistoryExport(rec, httptest.NewRequest(http.MethodGet, "/api/history/export", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Header().Get("Content-Type"), "text/csv") {
+		t.Error("a failed export must not be labelled as a CSV")
+	}
+}
+
+// An empty filtered result is a CSV with only its header row, not an error.
+func TestHandleHistoryExportEmptyResultIsHeaderOnlyCSV(t *testing.T) {
+	db, err := storage.Open(storage.Config{DatabasePath: filepath.Join(t.TempDir(), "export.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rec := httptest.NewRecorder()
+	(&Server{storage: db}).handleHistoryExport(rec, httptest.NewRequest(http.MethodGet, "/api/history/export?provider=nobody", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(rec.Body.String(), "\xef\xbb\xbf"))).ReadAll()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %v, err = %v; want only the header", rows, err)
+	}
+}

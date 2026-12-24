@@ -25,6 +25,7 @@ const TRANSLATIONS = {
     'history.advanced': 'Advanced filters',
     'history.columns': 'Columns',
     'history.previous': 'Previous',
+    'history.pageLabel': 'Page {page} of {total}',
     'history.next': 'Next',
     'history.noMatches': 'No requests match these filters',
     'history.emptyFiltersHint': 'Adjust the platform or date range, or reset the filters. Only records still kept by this instance can be searched.',
@@ -834,6 +835,7 @@ const TRANSLATIONS = {
     'history.advanced': '高级筛选',
     'history.columns': '列显示',
     'history.previous': '上一页',
+    'history.pageLabel': '第 {page} 页，共 {total} 页',
     'history.next': '下一页',
     'history.noMatches': '没有符合筛选条件的请求',
     'history.emptyFiltersHint': '可调整平台、日期范围或重置筛选；这里只能检索本实例仍保留的记录。',
@@ -3884,7 +3886,15 @@ function renderHistoryPager() {
   const pageTotal = document.getElementById('history-pagetotal');
   const prev = document.getElementById('btn-history-prev');
   const next = document.getElementById('btn-history-next');
-  if (pageInfo) pageInfo.textContent = currentLang === 'zh' ? `第 ${historyPage} / ${max} 页` : `Page ${historyPage} / ${max}`;
+  // The page counter sits between Previous and Next in one line; a bare
+  // "Page 2 / 9" carries no role of its own, so assistive tech reads it as
+  // "2 / 9". role=status announces the new page after a click, and the
+  // aria-label names what the numbers count.
+  if (pageInfo) {
+    pageInfo.setAttribute('role', 'status');
+    pageInfo.setAttribute('aria-label', t('history.pageLabel').replace('{page}', String(historyPage)).replace('{total}', String(max)));
+    pageInfo.textContent = currentLang === 'zh' ? `第 ${historyPage} / ${max} 页` : `Page ${historyPage} / ${max}`;
+  }
   // The total is stated once, in the page heading's #history-count. Repeating
   // it here read as two different numbers ("1,670 entries" / "1,670 records").
   if (pageTotal) pageTotal.textContent = '';

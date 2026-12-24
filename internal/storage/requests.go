@@ -497,27 +497,9 @@ func (r *Requests) Query(ctx context.Context, q RequestQuery) ([]history.Request
 		return nil, 0, err
 	}
 
-	order := "DESC"
-	if strings.EqualFold(q.SortOrder, "asc") {
-		order = "ASC"
-	}
-	sortColumn := requestSortColumn(q.SortBy)
-	orderBy := sortColumn + " " + order
-	if sortColumn != "julianday(start_time)" {
-		orderBy += ", julianday(start_time) DESC"
-	}
-	orderBy += ", id ASC"
-
 	selectArgs := append(append([]any{}, args...), q.PageSize, offset)
-	rows, err := r.db.DB().QueryContext(ctx, `
-		SELECT id, COALESCE(request_id, ''), model, requested_model, provider, scenario, start_time, duration_ms,
-		       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens,
-		       cost_usd, cost_source, details_known, `+observedOutcome+`, streaming, success, error_msg, attempt,
-		       peak_multiplier, upstream_channel, upstream_model, response_model, first_byte_ms, reasoning_effort,
-		       key_hint, first_event_ms, first_content_ms, message_end_ms,
-		       generation_first_output_ms, generation_duration_ms, generation_output_tokens, candidate_position
-		FROM requests`+where+`
-		ORDER BY `+orderBy+`
+	rows, err := r.db.DB().QueryContext(ctx, historySelectSQL+where+`
+		ORDER BY `+requestOrderBy(q)+`
 		LIMIT ? OFFSET ?
 	`, selectArgs...)
 	if err != nil {
@@ -531,6 +513,65 @@ func (r *Requests) Query(ctx context.Context, q RequestQuery) ([]history.Request
 	}
 
 	return records, total, nil
+}
+
+const historySelectSQL = `
+		SELECT id, COALESCE(request_id, ''), model, requested_model, provider, scenario, start_time, duration_ms,
+		       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens,
+		       cost_usd, cost_source, details_known, ` + observedOutcome + `, streaming, success, error_msg, attempt,
+		       peak_multiplier, upstream_channel, upstream_model, response_model, first_byte_ms, reasoning_effort,
+		       key_hint, first_event_ms, first_content_ms, message_end_ms,
+		       generation_first_output_ms, generation_duration_ms, generation_output_tokens, candidate_position
+		FROM requests`
+
+func requestOrderBy(q RequestQuery) string {
+	order := "DESC"
+	if strings.EqualFold(q.SortOrder, "asc") {
+		order = "ASC"
+	}
+	sortColumn := requestSortColumn(q.SortBy)
+	orderBy := sortColumn + " " + order
+	if sortColumn != "julianday(start_time)" {
+		orderBy += ", julianday(start_time) DESC"
+	}
+	return orderBy + ", id ASC"
+}
+
+// ExportHistory walks every row matching q in the same order Query returns
+// pages in, calling fn for each; fn returning false ends the walk early.
+//
+// It is one statement iterated row by row: a single consistent snapshot (no
+// row is seen twice or skipped), no re-reading what was already emitted (the
+// page walk paid LIMIT/OFFSET's O(n^2) and a 10-second budget per page), and
+// no result held in memory. The first row is decoded before fn is called, so
+// a query that fails on its first row (a missing table, bad SQL) returns an
+// error to the caller rather than looking like an empty result. Query cannot
+// stream the same way: it also needs a COUNT(*) and the database has a single
+// connection, so counting while rows are open would wait for the walk to
+// finish. The caller's ctx carries into the statement.
+func (r *Requests) ExportHistory(ctx context.Context, q RequestQuery, fn func(history.RequestRecord) bool) error {
+	where, args := requestWhere(q)
+	rows, err := r.db.DB().QueryContext(ctx, historySelectSQL+where+`
+		ORDER BY `+requestOrderBy(q), args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		return rows.Err()
+	}
+	for {
+		rec, err := scanRequestRow(rows)
+		if err != nil {
+			return err
+		}
+		if !fn(rec) {
+			return nil
+		}
+		if !rows.Next() {
+			return rows.Err()
+		}
+	}
 }
 
 // ObservedChannels lists the upstream channels this history actually recorded,
@@ -822,6 +863,112 @@ func scanRequests(rows *sql.Rows) ([]history.RequestRecord, error) {
 	}
 
 	return records, rows.Err()
+}
+
+// scanRequestRow scans one record row in the column order historySelectSQL
+// declares.
+func scanRequestRow(rows *sql.Rows) (history.RequestRecord, error) {
+	var rec history.RequestRecord
+	var startTimeStr string
+	// Imported official rows carry NULL streaming/success/details_known;
+	// scan them as nullable booleans instead of failing on NULL.
+	var detailsKnown, streaming, success sql.NullInt64
+
+	var requestID sql.NullString
+	var attempt, candidatePosition sql.NullInt64
+	var costUSD sql.NullFloat64
+	var costSource sql.NullString
+	var errorMsg sql.NullString
+	var provider, scenario, requestedModel sql.NullString
+	var upstreamChannel, upstreamModel, responseModel sql.NullString
+	var firstByteMS sql.NullInt64
+	var generationStart, generationDuration, generationOutput sql.NullInt64
+	var reasoningEffort, keyHint sql.NullString
+	var peakMul float64
+	dest := make([]any, 0, 35)
+	dest = append(dest,
+		&rec.ID,
+		&requestID,
+		&rec.Model,
+		&requestedModel,
+		&provider,
+		&scenario,
+		&startTimeStr,
+		&rec.Duration,
+		&rec.InputTokens,
+		&rec.OutputTokens,
+		&rec.CacheReadTokens,
+		&rec.CacheCreationTokens,
+		&rec.ReasoningTokens,
+		&costUSD,
+		&costSource,
+		&detailsKnown,
+		&rec.OutcomeKnown,
+		&streaming,
+		&success,
+		&errorMsg,
+		&attempt,
+		&peakMul,
+		&upstreamChannel,
+		&upstreamModel,
+		&responseModel,
+		&firstByteMS,
+		&reasoningEffort,
+		&keyHint,
+		&rec.FirstEventMs,
+		&rec.FirstContentMs,
+		&rec.MessageEndMs,
+		&generationStart, &generationDuration, &generationOutput,
+		&candidatePosition,
+	)
+	if err := rows.Scan(dest...); err != nil {
+		return rec, err
+	}
+	rec.Provider = provider.String
+	rec.Scenario = scenario.String
+	rec.RequestedModel = requestedModel.String
+	rec.UpstreamChannel = upstreamChannel.String
+	rec.UpstreamModel = upstreamModel.String
+	rec.ResponseModel = responseModel.String
+	rec.FirstByte = time.Duration(firstByteMS.Int64) * time.Millisecond
+	rec.RequestID = requestID.String
+	rec.ReasoningEffort = reasoningEffort.String
+	rec.KeyHint = keyHint.String
+	rec.PeakMultiplier = peakMul
+	rec.CandidatePosition = int(candidatePosition.Int64)
+	if attempt.Valid {
+		rec.Attempt = int(attempt.Int64)
+	} else {
+		rec.Attempt = 1
+	}
+	if costUSD.Valid {
+		rec.CostUSD = costUSD.Float64
+		rec.CostKnown = true
+		if costSource.Valid {
+			rec.CostSource = costSource.String
+		} else {
+			rec.CostSource = CostSourceEstimated
+		}
+	}
+	if errorMsg.Valid {
+		rec.ErrorMsg = errorMsg.String
+	}
+
+	rec.StartTime, _ = time.Parse(time.RFC3339Nano, startTimeStr)
+	rec.StartTime = rec.StartTime.UTC()
+	rec.Streaming = streaming.Valid && streaming.Int64 == 1
+	rec.Success = success.Valid && success.Int64 == 1
+	rec.DetailsKnown = detailsKnown.Valid && detailsKnown.Int64 == 1 &&
+		success.Valid && (success.Int64 == 0 || success.Int64 == 1)
+	rec.OutcomeKnown = rec.OutcomeKnown && success.Valid && (success.Int64 == 0 || success.Int64 == 1)
+	rec.Duration = time.Duration(rec.Duration) * time.Millisecond
+	if generationStart.Valid || generationDuration.Valid || generationOutput.Valid {
+		rec.GenerationSample = &metrics.GenerationSample{FirstOutputMs: generationStart.Int64, DurationMs: generationDuration.Int64, OutputTokens: generationOutput.Int64}
+		if !generationStart.Valid || !generationDuration.Valid || !generationOutput.Valid || !rec.ValidGenerationSample() {
+			return rec, fmt.Errorf("invalid stored generation sample for request %q", rec.ID)
+		}
+	}
+	return rec, nil
 }
 
 func (r *Requests) costForRecord(ctx context.Context, rec history.RequestRecord) (sql.NullFloat64, string, error) {

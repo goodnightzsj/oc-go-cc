@@ -718,40 +718,54 @@ func (s *Server) handleHistoryExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// The first page is fetched before any header is written, so a storage
-	// failure is still a clean 500 instead of a truncated download.
-	records, _, err := storage.NewRequests(s.storage).Query(r.Context(), query)
-	if err != nil {
-		writeInternalError(w, "history export failed", err)
+	// ExportHistory decodes the first row before calling fn, so by the time
+	// fn runs once a storage failure is already ruled out and the 200 status
+	// can go out. An empty result (fn never runs) still writes the header row,
+	// which is a valid CSV.
+	wrote := false
+	var writeErr error
+	cw := csv.NewWriter(w)
+	writeHeader := func() {
+		if wrote {
+			return
+		}
+		wrote = true
+		if fn := historyCSVFileName(); fn != "" {
+			w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		// The BOM makes Excel read the file as UTF-8 instead of the local
+		// codepage, which mangles non-ASCII model and error text.
+		_, _ = w.Write([]byte("\xef\xbb\xbf"))
+		writeErr = cw.Write(historyCSVHeader)
+	}
+	rows := 0
+	walkErr := storage.NewRequests(s.storage).ExportHistory(r.Context(), query, func(rec history.RequestRecord) bool {
+		writeHeader()
+		if writeErr != nil {
+			return false
+		}
+		rows++
+		writeErr = cw.Write(historyCSVRow(rec))
+		return writeErr == nil
+	})
+	if walkErr != nil {
+		if !wrote {
+			writeInternalError(w, "history export failed", walkErr)
+			return
+		}
+		// The status line is committed, so the stream just ends; the journal
+		// names the failure and the file is missing its final row.
+		slog.Error("history export failed mid-stream", "error", walkErr, "rows", rows)
 		return
 	}
-	if fn := historyCSVFileName(); fn != "" {
-		w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
+	if !wrote {
+		writeHeader()
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	// The BOM makes Excel read the file as UTF-8 instead of the local codepage,
-	// which mangles non-ASCII model and error text.
-	_, _ = w.Write([]byte("\xef\xbb\xbf"))
-	cw := csv.NewWriter(w)
-	_ = cw.Write(historyCSVHeader)
-	for {
-		for _, rec := range records {
-			_ = cw.Write(historyCSVRow(rec))
-		}
-		cw.Flush()
-		if err := cw.Error(); err != nil {
-			slog.Error("history export write failed", "error", err)
-			return
-		}
-		if len(records) < query.PageSize {
-			break
-		}
-		query.Page++
-		if records, _, err = storage.NewRequests(s.storage).Query(r.Context(), query); err != nil {
-			writeInternalError(w, "history export failed", err)
-			return
-		}
+	cw.Flush()
+	if writeErr != nil {
+		slog.Error("history export write failed", "error", writeErr, "rows", rows)
 	}
 }
 

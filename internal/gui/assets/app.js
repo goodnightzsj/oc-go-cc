@@ -8892,7 +8892,7 @@ const AnalyticsModule = {
     const items = points || [];
     if (!items.length) {
       root.hidden = true;
-      bars.innerHTML = '';
+      if (bars.innerHTML !== '') bars.innerHTML = '';
       if (note) note.textContent = '';
       const totalEl = document.getElementById('daily-spend-total');
       if (totalEl) totalEl.textContent = '';
@@ -8980,7 +8980,7 @@ const AnalyticsModule = {
     const items = (providers || []).filter(item => Number(item.requests || 0) > 0);
     if (!items.length) {
       root.hidden = true;
-      rows.innerHTML = '';
+      if (rows.innerHTML !== '') rows.innerHTML = '';
       return;
     }
     root.hidden = false;

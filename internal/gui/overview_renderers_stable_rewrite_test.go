@@ -64,6 +64,17 @@ async function checks() {
   assert.equal(writes(), 0, 'an identical daily spend must not rewrite the bars');
   AnalyticsModule.renderDailySpend(days.map((d, i) => i === 1 ? {...d, cost_usd: 3} : d));
   assert.equal(writes(), 1, 'a changed daily spend rewrites the bars');
+  // Empty answers also repeat every poll while the window has no spend.
+  AnalyticsModule.renderDailySpend([]);
+  const emptyAfter = writes();
+  AnalyticsModule.renderDailySpend([]);
+  assert.equal(writes(), emptyAfter, 'an identical empty daily spend is not rewritten');
+  // Platform health empty path too.
+  AnalyticsModule.renderPlatformHealth([], null);
+  writes = watch('platform-health-rows');
+  AnalyticsModule.renderPlatformHealth([], null);
+  AnalyticsModule.renderPlatformHealth([], null);
+  assert.equal(writes(), 0, 'an identical empty platform health list is not rewritten');
 }
 `+platformBehaviorRunScript)
 }

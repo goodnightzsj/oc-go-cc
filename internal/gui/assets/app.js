@@ -7404,11 +7404,16 @@ const FallbackModule = {
     const rows = [...list.querySelectorAll('.picker-row')];
     if (rows.length === 0) return;
     const current = rows.findIndex(r => r.classList.contains('active'));
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    // Home/End are what a listbox reader expects alongside the arrows (the
+    // CustomSelect list already honours them); without them End did nothing and
+    // a long list had to be walked one row at a time.
+    const nextKey = event.key === 'ArrowDown' ? Math.min(rows.length - 1, current + 1)
+      : event.key === 'ArrowUp' ? Math.max(0, current - 1)
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? rows.length - 1 : -1;
+    if (nextKey >= 0) {
       event.preventDefault();
-      const next = event.key === 'ArrowDown'
-        ? Math.min(rows.length - 1, current + 1)
-        : Math.max(0, current - 1);
+      const next = nextKey;
       rows.forEach(r => {
         const on = r === rows[next];
         r.classList.toggle('active', on);

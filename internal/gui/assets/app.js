@@ -9769,15 +9769,18 @@ const QuotaModule = {
     this.setText('quota-endpoint', view?.endpoint ? t('quota.endpoint').replace('{url}', view.endpoint) : '');
     const error = document.getElementById('quota-error');
     if (error) {
-      error.hidden = !this.accountError;
-      error.textContent = this.accountError ? t('quota.loadFail') + ': ' + this.accountError : '';
+      const showError = !this.accountError;
+      if (error.hidden !== showError) error.hidden = showError;
+      const errorText = this.accountError ? t('quota.loadFail') + ': ' + this.accountError : '';
+      if (error.textContent !== errorText) error.textContent = errorText;
     }
     const links = document.getElementById('quota-links');
     if (links) {
       const labels = {docs:'commandcode.docs', usage:'commandcode.usage', billing:'commandcode.billing', keys:'commandcode.keys'};
-      links.innerHTML = (view?.links || []).filter(link => labels[link.kind] && /^https?:\/\//i.test(link.url)).map(link =>
+      const linksHtml = (view?.links || []).filter(link => labels[link.kind] && /^https?:\/\//i.test(link.url)).map(link =>
         `<a class="btn btn-small" href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">${t(labels[link.kind])}</a>`).join('');
-      links.hidden = !links.innerHTML;
+      if (links.innerHTML !== linksHtml) links.innerHTML = linksHtml;
+      if (links.hidden !== !linksHtml) links.hidden = !linksHtml;
     }
     if (!isGo) {
       this.clearSummary();
@@ -9835,11 +9838,16 @@ const QuotaModule = {
       this.renderModelLimits(view);
       return;
     }
-    root.innerHTML = accounts.map(account => this.renderAccount(account)).join('') +
+    const accountsHtml = accounts.map(account => this.renderAccount(account)).join('') +
       `<div class="quota-index-lag-notice">
         <svg width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 1a7 7 0 100 14A7 7 0 008 1zm0 3a1 1 0 011 1v3.586l1.707 1.707a1 1 0 01-1.414 1.414l-2-2A1 1 0 017 9V5a1 1 0 011-1z"/></svg>
         <span>${t('quota.indexLagNotice')}</span>
       </div>`;
+    // Rebuilt on every 20s poll and on every loading toggle; an identical
+    // answer must not replace the cards (the countdown nodes inside them are
+    // re-read by tickCountdowns right after, and replacing them drops any
+    // text selection a reader made in the quota figures).
+    if (root.innerHTML !== accountsHtml) root.innerHTML = accountsHtml;
     this.renderSummary(accounts);
     this.tickCountdowns();
     this.renderModelLimits(view);
@@ -10295,7 +10303,8 @@ const QuotaModule = {
     const root = document.getElementById('quota-model-limits');
     if (!root) return;
     if (view.model_usage_error) {
-      root.innerHTML = `<div class="quota-notice is-error" role="alert"><strong>${t('quota.localUsageFail')}</strong><span>${escapeHtml(view.model_usage_error)}</span></div>`;
+      const errorHtml = `<div class="quota-notice is-error" role="alert"><strong>${t('quota.localUsageFail')}</strong><span>${escapeHtml(view.model_usage_error)}</span></div>`;
+      if (root.innerHTML !== errorHtml) root.innerHTML = errorHtml;
       return;
     }
     const ml = view.model_limits;
@@ -10306,7 +10315,7 @@ const QuotaModule = {
       percent: null,
     }));
     if (!rows.length) {
-      root.innerHTML = '';
+      if (root.innerHTML !== '') root.innerHTML = '';
       return;
     }
     const body = rows.map(m => `<tr>
@@ -10322,7 +10331,7 @@ const QuotaModule = {
     };
     const poolPercent = rows.every(m => m.percent != null) ? rows.reduce((sum, m) => sum + Number(m.percent), 0) : null;
     const accountNotice = (view.accounts || []).length > 1 ? `<p class="quota-disclaimer">${t('quota.multiKeyUsage')}</p>` : '';
-    root.innerHTML = `${accountNotice}<div class="quota-model-head">
+    const limitsHtml = `${accountNotice}<div class="quota-model-head">
         <span class="quota-model-title">${t('quota.modelLimits')}</span>
         <span class="quota-model-meta">${t('quota.modelLimitsNote').replace('{time}', ml?.fetched_at ? fmtTime(ml.fetched_at) : '—')}</span>
       </div>
@@ -10338,6 +10347,10 @@ const QuotaModule = {
           </tr></tfoot>
         </table>
       </div>`;
+    // Rebuilt on every Quota poll (20s) and on each render() call; skip the
+    // DOM write when the markup did not change so a reader's text selection
+    // and scroll position inside the table survive.
+    if (root.innerHTML !== limitsHtml) root.innerHTML = limitsHtml;
   },
 
   clearSummary() {

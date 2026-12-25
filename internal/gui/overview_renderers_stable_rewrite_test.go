@@ -545,3 +545,51 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The Quota tab re-renders on a 20s poll and on every loading toggle. Its
+// account cards, the model-limits table and the links row were written with
+// plain innerHTML every time; an identical answer must leave them alone so a
+// reader's text selection inside the figures survives, while a changed answer
+// must still redraw.
+func TestQuotaContainersSkipIdenticalRewrite(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watch = id => {
+    const root = get(id);
+    let writes = 0;
+    let html = root.innerHTML;
+    Object.defineProperty(root, 'innerHTML', {configurable: true, get: () => html, set: v => { writes++; html = String(v); }});
+    return () => writes;
+  };
+  const account = {key_hint:'masked-go', report:{plan:'go-plan', weekly:{has_percent:true,used_percent:25,used_dollars:5,limit_dollars:20}}};
+  QuotaModule.provider = 'opencode-go';
+  QuotaModule.view = {provider:'opencode-go', status:'available', source:'upstream_api', accounts:[account], links:[]};
+  QuotaModule.loading = false;
+  QuotaModule.render();
+  const accountWrites = watch('quota-accounts');
+  QuotaModule.render();
+  QuotaModule.render();
+  assert.equal(accountWrites(), 0, 'an identical quota account answer must not rebuild the cards');
+  QuotaModule.view = {provider:'opencode-go', status:'available', source:'upstream_api',
+    accounts:[{...account, report:{...account.report, weekly:{...account.report.weekly, used_percent:40}}}], links:[]};
+  QuotaModule.render();
+  assert.equal(accountWrites(), 1, 'a changed account answer rebuilds the cards');
+
+  QuotaModule.renderModelLimits({model_usage:[{model:'m1', used_usd:1.25, allowance_usd:10, percent:12.5}], accounts:[account]});
+  const limitWrites = watch('quota-model-limits');
+  QuotaModule.renderModelLimits({model_usage:[{model:'m1', used_usd:1.25, allowance_usd:10, percent:12.5}], accounts:[account]});
+  assert.equal(limitWrites(), 0, 'an identical model-limits table must not be rewritten');
+  QuotaModule.renderModelLimits({model_usage:[{model:'m1', used_usd:2.5, allowance_usd:10, percent:25}], accounts:[account]});
+  assert.equal(limitWrites(), 1, 'a changed model-limits table is rewritten');
+
+  QuotaModule.view = {provider:'opencode-go', status:'available', accounts:[account],
+    links:[{kind:'docs', url:'https://commandcode.ai/docs'}]};
+  QuotaModule.render();
+  const linkWrites = watch('quota-links');
+  QuotaModule.render();
+  assert.equal(linkWrites(), 0, 'an identical links row must not be rewritten');
+  assert.equal(get('quota-links').hidden, false);
+}
+`+platformBehaviorRunScript)
+}

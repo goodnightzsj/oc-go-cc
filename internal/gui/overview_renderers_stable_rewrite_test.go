@@ -385,3 +385,163 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The 3s Overview render writes each metric, delta caption, daily-spend note
+// and generated caption unconditionally. An identical poll must leave them
+// untouched (no text reassignment, no value-flash restart); a changed value
+// must still be written.
+func TestOverviewMetricTextsSkipIdenticalWrites(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watchText = id => {
+    const el = get(id);
+    let writes = 0;
+    let text = el.textContent;
+    Object.defineProperty(el, 'textContent', {configurable: true, get: () => text, set: v => { writes++; text = String(v); }});
+    return () => writes;
+  };
+  const summary = {
+    total_requests: 120, known_requests: 120, success_rate: 0.95,
+    input_tokens: 50, output_tokens: 10, cache_read_tokens: 40, cache_creation_tokens: 0,
+    est_cost_usd: 2, unknown_cost_requests: 0,
+  };
+  const previous = {
+    total_requests: 100, known_requests: 100, success_rate: 0.90,
+    input_tokens: 30, output_tokens: 10, cache_read_tokens: 60, cache_creation_tokens: 0,
+    est_cost_usd: 1.5, unknown_cost_requests: 0,
+  };
+  const data = () => ({summary: {...summary}, previous: {...previous}, today: {...summary}, retained: {...summary}, last_minute: {...summary}});
+  renderOverviewUsage(data(), [], {});
+  const totalWrites = watchText('m-total');
+  const deltaWrites = watchText('m-total-delta');
+  const noteWrites = watchText('m-tokens-note');
+  renderOverviewUsage(data(), [], {});
+  renderOverviewUsage(data(), [], {});
+  assert.equal(totalWrites(), 0, 'an identical metric value must not be rewritten');
+  assert.equal(deltaWrites(), 0, 'an identical delta caption must not be rewritten');
+  assert.equal(noteWrites(), 0, 'an identical metric note must not be rewritten');
+  const changed = data();
+  changed.summary.total_requests = 130;
+  renderOverviewUsage(changed, [], {});
+  assert.equal(totalWrites(), 1, 'a changed total is rewritten');
+  assert.equal(deltaWrites(), 1, 'a changed delta is rewritten');
+  assert.ok(get('m-total').classList.contains('value-flash'), 'a changed value still flashes');
+  // The first render after a flash re-flash is an identical render: the class
+  // stays from the change above, and no write happens.
+  renderOverviewUsage(changed, [], {});
+  assert.equal(totalWrites(), 1, 'the repeat of the changed answer is not rewritten again');
+
+  // Daily spend note and total.
+  const days = [{date:'2026-09-21', cost_usd:1, requests:2}, {date:'2026-09-22', cost_usd:2, requests:3}];
+  AnalyticsModule.renderDailySpend(days);
+  const spendNote = watchText('daily-spend-note');
+  const spendTotal = watchText('daily-spend-total');
+  AnalyticsModule.renderDailySpend(days);
+  assert.equal(spendNote(), 0, 'an identical daily-spend note must not be rewritten');
+  assert.equal(spendTotal(), 0, 'an identical daily-spend total must not be rewritten');
+  AnalyticsModule.renderDailySpend([...days.slice(0, 1)]);
+  assert.equal(spendNote(), 1, 'a changed daily-spend note is rewritten');
+  assert.equal(spendTotal(), 1, 'a changed daily-spend total is rewritten');
+
+  // Distribution count caption and the analytics generated line.
+  AnalyticsModule.renderDistribution('overview-provider-distribution',
+    [{provider:'opencode-go', requests:3, input_tokens:10, output_tokens:5, cache_read_tokens:0, cache_creation_tokens:0, est_cost_usd:1, unknown_cost_requests:0}],
+    'requests', 'provider');
+  const countWrites = watchText('overview-provider-distribution-count');
+  AnalyticsModule.renderDistribution('overview-provider-distribution',
+    [{provider:'opencode-go', requests:3, input_tokens:10, output_tokens:5, cache_read_tokens:0, cache_creation_tokens:0, est_cost_usd:1, unknown_cost_requests:0}],
+    'requests', 'provider');
+  assert.equal(countWrites(), 0, 'an identical distribution count caption is not rewritten');
+}
+`+platformBehaviorRunScript)
+}
+
+// The Analytics tab's KPI figures, retained-range caption and period count were
+// written with plain textContent on every 3s poll. Identical answers must not
+// be rewritten; a changed answer must still update the same node.
+func TestAnalyticsKpiTextsSkipIdenticalWrites(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watchText = id => {
+    const el = get(id);
+    let writes = 0;
+    let text = el.textContent;
+    Object.defineProperty(el, 'textContent', {configurable: true, get: () => text, set: v => { writes++; text = String(v); }});
+    return () => writes;
+  };
+  const summary = {
+    total_requests: 7, known_requests: 7, success_rate: 1,
+    input_tokens: 10, output_tokens: 7, cache_read_tokens: 0, cache_creation_tokens: 0,
+    est_cost_usd: 1.5, unknown_cost_requests: 0,
+  };
+  AnalyticsModule.renderKPIs({summary: {...summary}});
+  const reqWrites = watchText('kpi-requests');
+  const tokenWrites = watchText('kpi-tokens');
+  const costWrites = watchText('kpi-cost');
+  AnalyticsModule.renderKPIs({summary: {...summary}});
+  AnalyticsModule.renderKPIs({summary: {...summary}});
+  assert.equal(reqWrites(), 0, 'an identical KPI request count is not rewritten');
+  assert.equal(tokenWrites(), 0, 'an identical KPI token count is not rewritten');
+  assert.equal(costWrites(), 0, 'an identical KPI cost is not rewritten');
+  AnalyticsModule.renderKPIs({summary: {...summary, total_requests: 8}});
+  assert.equal(reqWrites(), 1, 'a changed KPI request count is rewritten');
+
+  get('analytics-end').value = '2026-11-02';
+  get('analytics-start').value = '2026-11-01';
+  AnalyticsModule.renderRetainedRange({}, new URLSearchParams('from=2026-11-01T00:00:00Z&to=2026-11-03T00:00:00Z'));
+  const rangeWrites = watchText('analytics-retained-range');
+  AnalyticsModule.renderRetainedRange({}, new URLSearchParams('from=2026-11-01T00:00:00Z&to=2026-11-03T00:00:00Z'));
+  assert.equal(rangeWrites(), 0, 'an identical retained-range caption is not rewritten');
+
+  AnalyticsModule.renderPeriodTable([{date:'2026-11-01', requests:1, known_requests:1, error_requests:0, input_tokens:1, output_tokens:1, cache_read_tokens:0, cache_creation_tokens:0}]);
+  const periodWrites = watchText('analytics-period-count');
+  AnalyticsModule.renderPeriodTable([{date:'2026-11-01', requests:1, known_requests:1, error_requests:0, input_tokens:1, output_tokens:1, cache_read_tokens:0, cache_creation_tokens:0}]);
+  assert.equal(periodWrites(), 0, 'an identical analytics period count is not rewritten');
+  AnalyticsModule.renderPeriodTable([]);
+  assert.equal(periodWrites(), 1, 'a changed analytics period count is rewritten');
+}
+`+platformBehaviorRunScript)
+}
+
+// The status header, port line and catalog-age caption are refreshed by the 3s
+// core poll. Identical answers must not be rewritten; a state change must.
+func TestCorePollTextsSkipIdenticalWrites(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const watchText = id => {
+    const el = get(id);
+    let writes = 0;
+    let text = el.textContent;
+    Object.defineProperty(el, 'textContent', {configurable: true, get: () => text, set: v => { writes++; text = String(v); }});
+    return () => writes;
+  };
+  const metrics = running => ({proxy_running: running, connected_to_existing: false, port: 3456, model_counts: {}});
+  const clock = 100000;
+  const setJSON = (value) => { fetch = async () => ({ok: true, json: async () => value}); };
+  setJSON(metrics(true));
+  await refreshServiceStatus();
+  const statusWrites = watchText('status-text');
+  const portWrites = watchText('port-info');
+  await refreshServiceStatus();
+  await refreshServiceStatus();
+  assert.equal(statusWrites(), 0, 'an identical status label is not rewritten');
+  assert.equal(portWrites(), 0, 'an identical port line is not rewritten');
+  setJSON(metrics(false));
+  await refreshServiceStatus();
+  assert.equal(statusWrites(), 1, 'a changed status label is rewritten');
+  assert.equal(portWrites(), 0, 'the port line is still untouched by a status change');
+
+  setJSON({synced: true, age_seconds: 20});
+  await refreshCatalogAge();
+  const ageWrites = watchText('catalog-age');
+  await refreshCatalogAge();
+  assert.equal(ageWrites(), 0, 'an identical catalog-age caption is not rewritten');
+  setJSON({synced: true, age_seconds: 90});
+  await refreshCatalogAge();
+  assert.equal(ageWrites(), 1, 'a changed catalog-age caption is rewritten');
+}
+`+platformBehaviorRunScript)
+}

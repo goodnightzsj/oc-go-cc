@@ -2981,19 +2981,24 @@ async function refreshServiceStatus() {
     const connected = d.connected_to_existing;
     const dot  = document.getElementById('status-dot');
     const text = document.getElementById('status-text');
-    dot.className = 'status-dot ' + (running ? 'running' : 'stopped');
+    const dotClass = 'status-dot ' + (running ? 'running' : 'stopped');
+    if (dot.className !== dotClass) dot.className = dotClass;
     // Keep the i18n key in step with the value. Without it applyTranslations
     // rewrites this node from "Checking..." on every language switch, showing
     // the wrong state - not just the wrong language - until the next poll.
+    // Both the key and the sentence only change on a state change; assigning
+    // them every 3s re-inserts the node inside the status role=status region.
     const statusKey = running && connected ? 'status.connected'
       : running ? 'status.running' : 'status.stopped';
-    text.dataset.i18n = statusKey;
-    text.textContent = t(statusKey);
+    if (text.dataset.i18n !== statusKey) text.dataset.i18n = statusKey;
+    const statusLabel = t(statusKey);
+    if (text.textContent !== statusLabel) text.textContent = statusLabel;
 
     // port info
     const portEl = document.getElementById('port-info');
     if (d.port) {
-      portEl.textContent = t('port.info').replace('—', d.port);
+      const portLabel = t('port.info').replace('—', d.port);
+      if (portEl.textContent !== portLabel) portEl.textContent = portLabel;
     }
 
     // model list
@@ -3133,9 +3138,14 @@ function renderOverviewUsage(data, trend, latency) {
   const set = (id, value) => {
     const el = document.getElementById(id);
     if (!el) return;
+    // The overview re-renders on every 3s poll and the answer usually has not
+    // moved. Re-assigning identical text (and re-triggering the flash class)
+    // would churn the DOM and restart the highlight for numbers that did not
+    // change; only a real move flashes and writes.
+    if (el.textContent === value) return;
     // A value that moved since the last poll flashes once so a live counter
     // reads as alive without a spinner. Classes are removed on animation end.
-    if (el.textContent !== value && el.textContent !== '--' && el.textContent !== '…') {
+    if (el.textContent !== '--' && el.textContent !== '…') {
       el.classList.remove('value-flash');
       void el.offsetWidth;
       el.classList.add('value-flash');
@@ -3221,9 +3231,16 @@ function renderOverviewUsage(data, trend, latency) {
   const renderDelta = (id, current, prior, opts = {}) => {
     const el = document.getElementById(id);
     if (!el) return;
+    const blank = () => {
+      if (el.textContent !== '') el.textContent = '';
+      if (el.className !== 'metric-delta') el.className = 'metric-delta';
+    };
+    const paint = (className, text) => {
+      if (el.className !== className) el.className = className;
+      if (el.textContent !== text) el.textContent = text;
+    };
     if (!previous || prior == null || !Number.isFinite(Number(prior)) || !Number.isFinite(Number(current))) {
-      el.textContent = '';
-      el.className = 'metric-delta';
+      blank();
       return;
     }
     const cur = Number(current), prev = Number(prior);
@@ -3231,15 +3248,15 @@ function renderOverviewUsage(data, trend, latency) {
     if (opts.points) {
       const diff = (cur - prev) * 100;
       const dir = diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : 'flat';
-      el.className = 'metric-delta ' + (diff >= 0 ? 'is-good' : 'is-bad');
-      el.textContent = `${prefix} ${diff > 0 ? '+' : ''}${diff.toFixed(1)} ${t('overview.pointsUnit')}`;
+      paint('metric-delta ' + (diff >= 0 ? 'is-good' : 'is-bad'),
+        `${prefix} ${diff > 0 ? '+' : ''}${diff.toFixed(1)} ${t('overview.pointsUnit')}`);
       return;
     }
-    if (prev === 0) { el.textContent = ''; el.className = 'metric-delta'; return; }
+    if (prev === 0) { blank(); return; }
     const pct = (cur - prev) / prev * 100;
     const dir = pct > 0.5 ? 'up' : pct < -0.5 ? 'down' : 'flat';
-    el.className = 'metric-delta ' + (opts.good === false ? (pct > 0 ? 'is-bad' : 'is-good') : (opts.good ? (pct >= 0 ? 'is-good' : 'is-bad') : dir));
-    el.textContent = `${prefix} ${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+    paint('metric-delta ' + (opts.good === false ? (pct > 0 ? 'is-bad' : 'is-good') : (opts.good ? (pct >= 0 ? 'is-good' : 'is-bad') : dir)),
+      `${prefix} ${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`);
   };
   renderDelta('m-total-delta', summary.total_requests, previous && previous.total_requests);
   renderDelta('m-tokens-delta', total, previous && (Number(previous.input_tokens || 0) + Number(previous.output_tokens || 0) + Number(previous.cache_read_tokens || 0) + Number(previous.cache_creation_tokens || 0)));
@@ -4178,11 +4195,10 @@ async function refreshCatalogAge(force = false) {
     if (catalogAgeRequest !== controller || controller.signal.aborted) return;
     const el = document.getElementById('catalog-age');
     if (!el) return;
-    if (!d.synced) {
-      el.textContent = t('setting.catalogNotSynced');
-      return;
-    }
-    el.textContent = t('setting.catalogAge').replace('{age}', fmtAge(d.age_seconds));
+    const text = d.synced
+      ? t('setting.catalogAge').replace('{age}', fmtAge(d.age_seconds))
+      : t('setting.catalogNotSynced');
+    if (el.textContent !== text) el.textContent = text;
   } catch(e) {
     // Keep the last successful catalog age; the metrics poll reports connection health.
   } finally {
@@ -8814,7 +8830,8 @@ const AnalyticsModule = {
       this.ready = true;
       if (genEl) {
         const ts = summary.generated_at ? new Date(summary.generated_at) : new Date();
-        genEl.textContent = ts.toLocaleDateString(undefined, {month:'short', day:'numeric'});
+        const text = ts.toLocaleDateString(undefined, {month:'short', day:'numeric'});
+        if (genEl.textContent !== text) genEl.textContent = text;
       }
     } catch (e) {
       // Invalid filters also supersede any query that was already running.
@@ -8868,27 +8885,33 @@ const AnalyticsModule = {
   renderKPIs(data) {
     const s = data.summary || {};
     const tokenValue = n => n != null ? fmtTok(n) : '—';
-    document.getElementById('kpi-requests').textContent = fmt(s.total_requests);
+    // The Analytics tab polls every 3s while visible and the answer usually
+    // did not move; write each figure only when its text changes.
+    const set = (id, value) => {
+      const el = document.getElementById(id);
+      if (el && el.textContent !== value) el.textContent = value;
+    };
+    set('kpi-requests', fmt(s.total_requests));
     // Total tokens = input (non-cached new) + output + cache (read+creation).
     // This matches the billing structure and avoids underreporting when a large
     // fraction of input is served from cache at lower cost.
-    document.getElementById('kpi-tokens').textContent = hasUsageTokens(s) ? fmtTok(totalUsageTokens(s)) : '—';
-    document.getElementById('kpi-tokens-note').textContent = t('analytics.knownRecords').replace('{n}', Number(s.known_requests || 0).toLocaleString('en-US'));
-    document.getElementById('kpi-input').textContent = tokenValue(s.input_tokens);
-    document.getElementById('kpi-output').textContent = tokenValue(s.output_tokens);
+    set('kpi-tokens', hasUsageTokens(s) ? fmtTok(totalUsageTokens(s)) : '—');
+    set('kpi-tokens-note', t('analytics.knownRecords').replace('{n}', Number(s.known_requests || 0).toLocaleString('en-US')));
+    set('kpi-input', tokenValue(s.input_tokens));
+    set('kpi-output', tokenValue(s.output_tokens));
 
     // Cache hit rate is an input-side ratio: the denominator is everything that
     // arrived as prompt (fresh input + cache read + cache creation). Dividing by
     // total tokens instead would fold output in and drift with response length.
     const promptTok = (s.input_tokens||0) + (s.cache_read_tokens||0) + (s.cache_creation_tokens||0);
-    document.getElementById('kpi-cost').textContent = fmtAggregateCost(s);
-    document.getElementById('kpi-cost-note').textContent = costCoverageNote(s);
-    document.getElementById('kpi-cache-read').textContent = tokenValue(s.cache_read_tokens);
-    document.getElementById('kpi-cache-rate').textContent = hasUsageTokens(s) && promptTok > 0
+    set('kpi-cost', fmtAggregateCost(s));
+    set('kpi-cost-note', costCoverageNote(s));
+    set('kpi-cache-read', tokenValue(s.cache_read_tokens));
+    set('kpi-cache-rate', hasUsageTokens(s) && promptTok > 0
       ? `${((s.cache_read_tokens || 0) / promptTok * 100).toFixed(1)}%`
-      : '—';
-    document.getElementById('kpi-cache-rate-note').textContent = s.cache_read_tokens != null ? `${fmtTok(s.cache_read_tokens)} ${currentLang === 'zh' ? '读取' : 'read'}` : '';
-    document.getElementById('kpi-cache-write').textContent = tokenValue(s.cache_creation_tokens);
+      : '—');
+    set('kpi-cache-rate-note', s.cache_read_tokens != null ? `${fmtTok(s.cache_read_tokens)} ${currentLang === 'zh' ? '读取' : 'read'}` : '');
+    set('kpi-cache-write', tokenValue(s.cache_creation_tokens));
   },
 
   renderDistributions(summary) {
@@ -8918,9 +8941,9 @@ const AnalyticsModule = {
     if (!items.length) {
       root.hidden = true;
       if (bars.innerHTML !== '') bars.innerHTML = '';
-      if (note) note.textContent = '';
+      if (note && note.textContent !== '') note.textContent = '';
       const totalEl = document.getElementById('daily-spend-total');
-      if (totalEl) totalEl.textContent = '';
+      if (totalEl && totalEl.textContent !== '') totalEl.textContent = '';
       return;
     }
     root.hidden = false;
@@ -8937,9 +8960,10 @@ const AnalyticsModule = {
       // decide "all unknown" - without it fmtAggregateCost saw 0 requests and
       // rendered the total as a dash even when known costs existed.
       const suffix = unknown > 0 ? ` · ${costCoverageNote({unknown_cost_requests: unknown})}` : '';
-      totalEl.textContent = total > 0 || unknown > 0
+      const totalText = total > 0 || unknown > 0
         ? `${fmtAggregateCost({est_cost_usd: total, unknown_cost_requests: unknown, total_requests: requests})}${suffix}`
         : '';
+      if (totalEl.textContent !== totalText) totalEl.textContent = totalText;
     }
     // The last column is today's UTC day while the window ends today; it is
     // still accumulating, so it is marked like the hourly trend's in-progress
@@ -8977,15 +9001,14 @@ const AnalyticsModule = {
     // and in the period table below, so thinning labels costs no information.
     // Every Nth column keeps its pair, and N grows as the columns narrow.
     if (note) {
-      if (sparse && recorded === 1) {
-        note.textContent = t('analytics.dailySpendSingle')
+      const noteText = sparse && recorded === 1
+        ? t('analytics.dailySpendSingle')
           .replace('{date}', this.trendLabel(items[0].date))
-          .replace('{amount}', fmtAggregateCost(items[0]));
-      } else if (emptyDays > 0) {
-        note.textContent = t('analytics.dailySpendNote').replace('{n}', String(emptyDays));
-      } else {
-        note.textContent = t('analytics.dailySpendComplete');
-      }
+          .replace('{amount}', fmtAggregateCost(items[0]))
+        : emptyDays > 0
+          ? t('analytics.dailySpendNote').replace('{n}', String(emptyDays))
+          : t('analytics.dailySpendComplete');
+      if (note.textContent !== noteText) note.textContent = noteText;
     }
   },
 
@@ -9061,7 +9084,6 @@ const AnalyticsModule = {
     const root = document.getElementById(containerId);
     if (!root) return;
     const count = document.getElementById(`${containerId}-count`);
-    if (count) count.textContent = '';
     const normalized = (items || []).map(item => ({
       ...item,
       total_tokens: item.total_tokens ?? totalUsageTokens(item),
@@ -9071,6 +9093,7 @@ const AnalyticsModule = {
       : Number(b[valueKey] || 0) - Number(a[valueKey] || 0));
     root.classList.toggle('is-single', normalized.length === 1);
     if (!normalized.length) {
+      if (count && count.textContent !== '') count.textContent = '';
       root.innerHTML = `<div class="empty-state">${t('analytics.noData')}</div>`;
       return;
     }
@@ -9088,9 +9111,10 @@ const AnalyticsModule = {
     // heading states how many rows are shown out of how many exist, so a reader
     // can tell a complete picture from a truncated one.
     if (count) {
-      count.textContent = normalized.length > visible.length
+      const countText = normalized.length > visible.length
         ? t('analytics.showingTop').replace('{n}', String(visible.length)).replace('{total}', String(normalized.length))
         : '';
+      if (count.textContent !== countText) count.textContent = countText;
     }
     const rows = visible.map(item => {
       const rawLabel = dimension === 'model' ? item.model : item.provider;
@@ -9396,7 +9420,8 @@ const AnalyticsModule = {
       const unitKey = this.granularity === 'hour'
         ? (one ? 'analytics.hour' : 'analytics.hours')
         : (one ? 'analytics.day' : 'analytics.days');
-      count.textContent = `${points.length} ${t(unitKey)}${this.granularity === 'hour' && this.partialHour ? ` · ${t('analytics.partialHour').replace('{time}', this.trendLabel(this.partialHour))}` : ''}`;
+      const text = `${points.length} ${t(unitKey)}${this.granularity === 'hour' && this.partialHour ? ` · ${t('analytics.partialHour').replace('{time}', this.trendLabel(this.partialHour))}` : ''}`;
+      if (count.textContent !== text) count.textContent = text;
     }
   },
 
@@ -9486,7 +9511,8 @@ const AnalyticsModule = {
     if (!root) return;
     const from=params.get('from').slice(0,10);
     const to=utcDateInputValue(new Date(new Date(params.get('to')).getTime()-86400000));
-    root.textContent=t('analytics.retainedRange').replace('{from}',from).replace('{to}',to);
+    const text=t('analytics.retainedRange').replace('{from}',from).replace('{to}',to);
+    if (root.textContent !== text) root.textContent = text;
   },
 
 };

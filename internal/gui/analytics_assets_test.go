@@ -16,7 +16,7 @@ func TestAnalyticsAssetsMatchUsageDashboardContract(t *testing.T) {
 	}
 
 	for _, marker := range []string{
-		"loadSeq", "function fmtTok", "1_000_000_000", "kpi-tokens').textContent = hasUsageTokens(s)", "kpi-input').textContent = tokenValue", "bindPlotTooltip", "breakdownMetric",
+		"loadSeq", "function fmtTok", "1_000_000_000", "set('kpi-tokens', hasUsageTokens(s)", "set('kpi-input', tokenValue", "bindPlotTooltip", "breakdownMetric",
 		"renderOverviewUsage", "renderRequestTrend", "renderTokenLines",
 		"renderDistribution", "renderPeriodTable", "fillTrend", "queryParams",
 		"bindHistoryTokenTooltips", "usage-chart-scrub", "usage-chart-crosshair",

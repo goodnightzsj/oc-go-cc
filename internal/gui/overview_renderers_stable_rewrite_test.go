@@ -593,3 +593,43 @@ async function checks() {
 }
 `+platformBehaviorRunScript)
 }
+
+// The 3s core poll re-syncs three checkboxes (proxy, autostart, notify) with
+// the same boolean on every tick. Assigning an unchanged value is skipped.
+func TestCorePollCheckboxesSkipIdenticalSync(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  const get = id => document.getElementById(id);
+  const proxy = get('toggle-proxy'), autostart = get('toggle-autostart'), notify = get('toggle-notify');
+  const watch = el => {
+    let writes = 0;
+    let checked = el.checked;
+    Object.defineProperty(el, 'checked', {configurable: true, get: () => checked, set: v => { writes++; checked = !!v; }});
+    return () => writes;
+  };
+  fetch = async url => {
+    if (url === '/api/metrics') return {ok: true, json: async () => ({proxy_running: true, connected_to_existing: false, port: 3456, model_counts: {}})};
+    return {ok: true, json: async () => ({autostart: true, notify: false})};
+  };
+  proxy.checked = true; autostart.checked = true; notify.checked = false;
+  const pw = watch(proxy), aw = watch(autostart), nw = watch(notify);
+  await refreshServiceStatus();
+  await refreshConfig();
+  await refreshServiceStatus();
+  await refreshConfig();
+  assert.equal(pw(), 0, 'an identical proxy checkbox state is not re-assigned');
+  assert.equal(aw(), 0, 'an identical autostart checkbox state is not re-assigned');
+  assert.equal(nw(), 0, 'an identical notify checkbox state is not re-assigned');
+  fetch = async url => {
+    if (url === '/api/metrics') return {ok: true, json: async () => ({proxy_running: false, connected_to_existing: false, port: 3456, model_counts: {}})};
+    return {ok: true, json: async () => ({autostart: false, notify: true})};
+  };
+  await refreshServiceStatus();
+  await refreshConfig();
+  assert.equal(pw(), 1, 'a changed proxy state is applied');
+  assert.equal(proxy.checked, false);
+  assert.equal(aw(), 1, 'a changed autostart state is applied');
+  assert.equal(nw(), 1, 'a changed notify state is applied');
+}
+`+platformBehaviorRunScript)
+}

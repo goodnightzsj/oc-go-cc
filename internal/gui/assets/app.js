@@ -3013,9 +3013,11 @@ async function refreshServiceStatus() {
     // repaint only when the map actually changed and the tab is showing.
     if (activeTab === 'performance' && JSON.stringify(lastCircuitBreakers) !== previousBreakers) PerfModule.render();
 
-    // proxy toggle sync
+    // proxy toggle sync: the 3s poll carries the same running state most of the
+    // time; assigning the same value fires no change event, but skip it anyway
+    // so a controlled checkbox is not touched on every tick.
     const proxyToggle = document.getElementById('toggle-proxy');
-    if (proxyToggle && !proxyToggle._changing) proxyToggle.checked = running;
+    if (proxyToggle && !proxyToggle._changing && proxyToggle.checked !== running) proxyToggle.checked = running;
   } catch (e) {
     // Startup races are expected, so the first failures stay quiet; markPollFail
     // only surfaces the stale badge once several polls in a row have failed.
@@ -4170,8 +4172,8 @@ async function refreshConfig() {
     if (!r.ok) return;
     const d = await r.json();
     if (runtimeConfigRequest !== controller || controller.signal.aborted) return;
-    if (autostartToggle && !autostartToggle._changing) autostartToggle.checked = !!d.autostart;
-    if (notifyToggle    && !notifyToggle._changing)    notifyToggle.checked    = !!d.notify;
+    if (autostartToggle && !autostartToggle._changing && autostartToggle.checked !== !!d.autostart) autostartToggle.checked = !!d.autostart;
+    if (notifyToggle    && !notifyToggle._changing    && notifyToggle.checked !== !!d.notify)       notifyToggle.checked    = !!d.notify;
   } catch (_) {
     // Keep the last confirmed switches; saves report their own errors.
   } finally {

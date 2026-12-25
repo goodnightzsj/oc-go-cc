@@ -134,3 +134,42 @@ func TestParseTimeRangeNinetyDays(t *testing.T) {
 		t.Fatalf("90d range = %v, want a 90-day boundary", got)
 	}
 }
+
+// A window boundary is an instant, not a string. A legacy row stored with a
+// local offset ("10:00:00+08:00" is 02:00Z) sorts after "02:30:00Z" as text but
+// is earlier than the cutoff; the offset-aware window must exclude it while
+// still including an offset row that really is later ("11:00:00+08:00" =
+// 03:00Z). Before this test the gated plain arm let that earlier row in.
+func TestLatencyWindowComparesInstantsNotStrings(t *testing.T) {
+	db := newCostTestDB(t)
+	for _, row := range []struct {
+		id, start string
+		success   int
+	}{
+		{"inside-offset", "2026-09-10T11:00:00+08:00", 1},
+		{"before-offset", "2026-09-10T10:00:00+08:00", 1},
+		{"inside-utc", "2026-09-10T03:00:00Z", 1},
+		{"before-utc", "2026-09-10T02:00:00Z", 1},
+	} {
+		if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+			VALUES (?, 'commandcode', 'm', ?, 100, 1, ?)`, row.id, row.start, row.success); err != nil {
+			t.Fatal(err)
+		}
+	}
+	latency := NewLatency(db)
+	since := time.Date(2026, 9, 10, 2, 30, 0, 0, time.UTC)
+	stats, err := latency.GetStats(t.Context(), since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats) != 1 || stats[0].Count != 2 {
+		t.Fatalf("stats = %+v, want exactly the two rows at or after 02:30Z", stats)
+	}
+	success, _, err := latency.GetSuccessCounts(t.Context(), since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := success["commandcode/m"]; got != 2 {
+		t.Errorf("success count = %d, want 2 (the 02:00Z offset row must stay out)", got)
+	}
+}

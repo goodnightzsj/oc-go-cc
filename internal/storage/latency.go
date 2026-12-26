@@ -101,31 +101,28 @@ func (l *Latency) Snapshot(ctx context.Context, since time.Time) (*LatencySnapsh
 	if !since.IsZero() {
 		since = since.UTC().Truncate(time.Minute)
 	}
-	key := since.UTC().Format(time.RFC3339Nano) + "\x1f" + l.provider
-	if since.IsZero() {
-		key = allTimeKeyPrefix + l.provider
-	}
-	// A stale all-time entry is served before the aggregate slot is taken:
-	// right after a request lands, the dashboard's polls queue behind a cold
+	key, ttl := l.snapshotKey(since)
+	// A stale TTL entry is served before the aggregate slot is taken: right
+	// after a request lands, the dashboard's polls queue behind a cold
 	// recompute that the TTL already makes unnecessary.
-	if since.IsZero() {
-		if cached, ok := l.db.cachedLatencyTTL(key, latencyAllTTL); ok {
+	if ttl > 0 {
+		if cached, ok := l.db.cachedLatencyTTL(key, ttl); ok {
 			return cached, nil
 		}
 	}
 
-	// The all-time answer has a last resort the bounded windows do not: when
-	// its recompute fails, the entry the TTL just expired is a better answer
-	// than an error. It is the one table that cannot shrink its scan (83k
-	// rows through the pure-Go driver), so under load it is the one that can
-	// miss its budget.
-	var staleAllTime *LatencySnapshot
-	if since.IsZero() {
-		staleAllTime, _ = l.db.cachedLatencyAny(key)
+	// A TTL range has a last resort the short windows do not: when its
+	// recompute fails, the entry the TTL just expired is a better answer than
+	// an error. The all-time and long-range tables cannot shrink their scan
+	// (83k rows through the pure-Go driver), so they are the ones that can
+	// miss their budget under load.
+	var stale *LatencySnapshot
+	if ttl > 0 {
+		stale, _ = l.db.cachedLatencyAny(key)
 	}
 	fail := func(err error) (*LatencySnapshot, error) {
-		if staleAllTime != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
-			return staleAllTime, nil
+		if stale != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			return stale, nil
 		}
 		return nil, err
 	}
@@ -146,25 +143,65 @@ func (l *Latency) Snapshot(ctx context.Context, since time.Time) (*LatencySnapsh
 	if cached, ok := l.db.cachedLatency(key, revision); ok {
 		return cached, nil
 	}
-	if since.IsZero() {
+	if ttl > 0 {
 		// Re-check under the slot: the TTL entry may have been stored while
 		// this call waited.
-		if cached, ok := l.db.cachedLatencyTTL(key, latencyAllTTL); ok {
+		if cached, ok := l.db.cachedLatencyTTL(key, ttl); ok {
 			return cached, nil
 		}
 	}
-	snapshot, err := l.loadSnapshot(ctx, since)
+	// A TTL range's recompute is expensive (seconds). A caller that gives up
+	// mid-way - the dashboard's own display deadline - must not discard work
+	// that is already inside the budget: the load keeps the deadline but not
+	// the caller's cancellation, so it finishes and stores, and the next poll
+	// reads the stored snapshot. Short windows keep the caller's cancellation
+	// because recomputing them is cheap.
+	loadCtx := ctx
+	if ttl > 0 {
+		loadCtx = context.WithoutCancel(ctx)
+	}
+	snapshot, err := l.loadSnapshot(loadCtx, since)
 	if err != nil {
 		return fail(err)
 	}
 	l.db.storeLatency(key, revision, snapshot)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	return snapshot, nil
 }
 
-// latencyAllTTL is how long the all-time latency snapshot may outlive a
-// revision bump. The Performance tab polls every 6s; a minute of staleness on
-// an all-time table is invisible, and the recompute it avoids is 13-25s.
+// snapshotKey returns the cache key for a window and the TTL its entry may
+// outlive a revision bump for (0 means the entry is revision-checked only).
+//
+// The all-time snapshot (range=all, zero time) and long ranges (30d, 90d:
+// windows starting more than latencyLongRangeMinAge ago) are the expensive
+// ones: their percentile table is drawn from tens of thousands of samples
+// through the pure-Go driver (5-25s on a loaded host) and one more request
+// moves it imperceptibly. Those entries may outlive a revision bump for a
+// minute; the dashboard polls them every 3-6s and any request landing used to
+// invalidate them. Shorter windows are cheap to recompute and move
+// noticeably with each request, so they stay revision-checked.
+func (l *Latency) snapshotKey(since time.Time) (string, time.Duration) {
+	if since.IsZero() {
+		return allTimeKeyPrefix + l.provider, latencyAllTTL
+	}
+	if time.Since(since) >= latencyLongRangeMinAge {
+		return longRangeKeyPrefix + since.UTC().Format(time.RFC3339Nano) + "\x1f" + l.provider, latencyAllTTL
+	}
+	return since.UTC().Format(time.RFC3339Nano) + "\x1f" + l.provider, 0
+}
+
+// latencyAllTTL is how long an all-time or long-range latency snapshot may
+// outlive a revision bump. The dashboard polls every 3-6s; a minute of
+// staleness on those tables is invisible, and the recompute it avoids is
+// seconds.
 const latencyAllTTL = time.Minute
+
+// latencyLongRangeMinAge is the window age at which a latency snapshot gets
+// the TTL treatment. 14 days puts 30d and 90d (the Performance tab's and the
+// overview's long ranges) in it while leaving 1h/24h/7d revision-checked.
+const latencyLongRangeMinAge = 14 * 24 * time.Hour
 
 // loadSnapshot answers both performance panels from one scan of the window.
 //
@@ -401,13 +438,13 @@ func (d *Database) storeLatency(key, revision string, snapshot *LatencySnapshot)
 	d.latencyMu.Lock()
 	defer d.latencyMu.Unlock()
 	if d.latencyRevision != revision || len(d.latencies) >= latencyCacheLimit {
-		// A new revision invalidates every bounded-window answer, but the
-		// all-time entry is kept: its TTL, not the revision, is what expires
-		// it (see Snapshot). The zero-time key is the only one that survives.
+		// A new revision invalidates every short-window answer, but the
+		// all-time and long-range entries are kept: their TTL, not the
+		// revision, is what expires them (see snapshotKey).
 		kept := map[string]*LatencySnapshot{}
 		keptAt := map[string]time.Time{}
 		for k, v := range d.latencies {
-			if strings.HasPrefix(k, allTimeKeyPrefix) {
+			if strings.HasPrefix(k, allTimeKeyPrefix) || strings.HasPrefix(k, longRangeKeyPrefix) {
 				kept[k] = v
 				keptAt[k] = d.latencyAt[k]
 			}
@@ -423,6 +460,10 @@ func (d *Database) storeLatency(key, revision string, snapshot *LatencySnapshot)
 // allTimeKeyPrefix identifies the zero-time (range=all) snapshot keys that
 // survive a revision bump for latencyAllTTL.
 const allTimeKeyPrefix = "all\x1f"
+
+// longRangeKeyPrefix identifies the long-range snapshot keys (30d, 90d) that
+// survive a revision bump for latencyAllTTL.
+const longRangeKeyPrefix = "long\x1f"
 
 func calculateStats(model string, samples []int64) ModelLatencyStats {
 	if len(samples) == 0 {

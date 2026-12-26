@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -203,21 +205,27 @@ func TestLatencyAllTimeSnapshotOutlivesRevisionForTTL(t *testing.T) {
 	if cached != first {
 		t.Fatalf("all-time snapshot was recomputed inside its TTL: %+v vs %+v", cached, first)
 	}
-	// A bounded window is NOT served from the pre-revision entry.
-	since := time.Date(2026, 9, 10, 2, 30, 0, 0, time.UTC)
+	// A short bounded window (inside the long-range threshold) is NOT served
+	// from the pre-revision entry.
+	now := time.Now().UTC()
+	since := now.Add(-7 * 24 * time.Hour).Truncate(time.Minute)
+	if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+		VALUES ('s1', 'commandcode', 'm', ?, 100, 1, 1)`, now.Add(-time.Hour).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := latency.Snapshot(t.Context(), since); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
-		VALUES ('c', 'commandcode', 'm', '2026-09-10T05:00:00Z', 300, 1, 1)`); err != nil {
+		VALUES ('s2', 'commandcode', 'm', ?, 300, 1, 1)`, now.Add(-time.Minute).Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}
 	after, err := latency.Snapshot(t.Context(), since)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after.Stats) != 1 || after.Stats[0].Count != 3 {
-		t.Fatalf("bounded window did not see the new row: %+v", after.Stats)
+	if len(after.Stats) != 1 || after.Stats[0].Count != 2 {
+		t.Fatalf("short window did not see the new row: %+v", after.Stats)
 	}
 }
 
@@ -255,5 +263,116 @@ func TestLatencyAllTimeStaleEntryAnswersWhenRecomputeFails(t *testing.T) {
 	// A bounded window with no entry still reports the failure.
 	if _, err := latency.Snapshot(expired, time.Date(2026, 9, 10, 2, 30, 0, 0, time.UTC)); err == nil {
 		t.Fatal("cold bounded window must not invent an answer")
+	}
+}
+
+func TestLatencyLongRangeSnapshotOutlivesRevisionForTTL(t *testing.T) {
+	db := newCostTestDB(t)
+	latency := NewLatency(db)
+	now := time.Now().UTC()
+	long := now.Add(-30 * 24 * time.Hour)
+	short := now.Add(-7 * 24 * time.Hour)
+	insert := func(id string, at time.Time) {
+		t.Helper()
+		if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+			VALUES (?, 'commandcode', 'm', ?, 100, 1, 1)`, id, at.Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("old", long.Add(time.Hour))
+	firstLong, err := latency.Snapshot(t.Context(), long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstShort, err := latency.Snapshot(t.Context(), short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new row bumps the revision. The 30-day answer (drawn from tens of
+	// thousands of samples) survives its TTL; the 7-day window must see it.
+	insert("new", now.Add(-time.Minute))
+	cachedLong, err := latency.Snapshot(t.Context(), long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cachedLong != firstLong {
+		t.Fatalf("long-range snapshot was recomputed inside its TTL: %+v vs %+v", cachedLong, firstLong)
+	}
+	afterShort, err := latency.Snapshot(t.Context(), short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterShort == firstShort {
+		t.Fatal("short window reused an entry from before the new row")
+	}
+
+	// Past the TTL a failed recompute answers with the stale long-range entry.
+	db.latencyMu.Lock()
+	for k := range db.latencyAt {
+		if strings.HasPrefix(k, longRangeKeyPrefix) {
+			db.latencyAt[k] = time.Now().Add(-2 * latencyAllTTL)
+		}
+	}
+	db.latencyMu.Unlock()
+	insert("newer", now.Add(-30*time.Second))
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	got, err := latency.Snapshot(expired, long)
+	if err != nil {
+		t.Fatalf("stale long-range entry should answer when recompute fails: %v", err)
+	}
+	if got != firstLong {
+		t.Fatalf("expected the stale long-range entry, got %+v", got)
+	}
+}
+
+// A caller that abandons a TTL range mid-recompute (the dashboard's display
+// deadline) must not discard the work: the load keeps its own deadline, stores
+// the snapshot, and the next poll reads it. Without the detach the cancelled
+// query leaves no entry and the next poll starts from zero.
+func TestLatencyTTLRangeRecomputeSurvivesCallerCancel(t *testing.T) {
+	db := newCostTestDB(t)
+	// Enough rows that the recompute takes long enough for the cancel below
+	// to land inside it.
+	if _, err := db.DB().Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
+		INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+		SELECT 'bulk-' || i, 'commandcode', 'm', strftime('%Y-%m-%dT%H:%M:%SZ', '2026-12-01', '+' || (i * 30) || ' seconds'), 100 + (i % 50), 1, 1 FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	latency := NewLatency(db)
+	long := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	key, ttl := latency.snapshotKey(long.UTC().Truncate(time.Minute))
+	if ttl == 0 {
+		t.Fatalf("expected a 30-day window to be a TTL range, key=%q", key)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := latency.Snapshot(ctx, long)
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	if err := <-done; err == nil {
+		// The recompute finished before the cancel; the test cannot prove the
+		// detach this way, but the stored entry is still the right outcome.
+		t.Log("recompute finished before cancel")
+	} else if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled caller error = %v, want context.Canceled", err)
+	}
+	db.latencyMu.Lock()
+	stored := db.latencies[key] != nil
+	db.latencyMu.Unlock()
+	if !stored {
+		t.Fatalf("cancelled caller discarded the recompute: no entry stored for %q", key)
+	}
+	// The next poll is answered from the stored snapshot.
+	next, err := latency.Snapshot(t.Context(), long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Stats[0].Count != maxSamplesPerModel {
+		t.Fatalf("stored snapshot count = %d, want the capped %d", next.Stats[0].Count, maxSamplesPerModel)
 	}
 }

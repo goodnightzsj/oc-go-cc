@@ -309,6 +309,7 @@ const TRANSLATIONS = {
     'data.loading': 'Loading selected data…',
     'data.loadFail': 'Could not load the selected data. Refresh to retry. ',
     'data.invalid': 'Invalid data response',
+    'data.timeout': 'The server took too long to answer. Retrying automatically.',
     'analytics.singleDay': '(single-day data)',
     'analytics.dailyTrend': 'Daily Token Trend',
     'analytics.requestTrend': 'Upstream attempt trend',
@@ -1118,6 +1119,7 @@ const TRANSLATIONS = {
     'data.loading': '正在加载所选数据…',
     'data.loadFail': '所选数据加载失败，请刷新重试。',
     'data.invalid': '数据响应格式无效',
+    'data.timeout': '服务器响应时间过长，将自动重试。',
     'analytics.singleDay': '（仅单日数据）',
     'analytics.dailyTrend': '每日 Token 趋势',
     'analytics.requestTrend': '上游尝试趋势',
@@ -2244,7 +2246,8 @@ const PerfModule = {
     const seq = ++this.loadSeq;
     this.request?.abort();
     const controller = this.request = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS);
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, HEAVY_REQUEST_TIMEOUT_MS);
     if (this.query !== params.toString() || !this.data) {
       this.query = params.toString();
       this.data = null;
@@ -2262,14 +2265,19 @@ const PerfModule = {
       this.render();
     } catch (e) {
       if (seq !== this.loadSeq) return;
+      // A timeout is not an error the reader can act on: the next poll (6s)
+      // asks again and the server's own answer or timeout arrives with the
+      // deadline above. Keep the table in its loading state rather than
+      // replacing it with an error row, and say what happened in the banner.
+      const message = timedOut ? t('data.timeout') : e.message;
       this.data = null;
-      this.error = e.message;
+      this.error = timedOut ? '' : message;
       this.render();
       if (errorEl) {
-        errorEl.textContent = t('data.loadFail') + e.message;
+        errorEl.textContent = timedOut ? message : t('data.loadFail') + message;
         errorEl.hidden = false;
       }
-      console.error('PerfModule refresh failed:', e);
+      if (!timedOut) console.error('PerfModule refresh failed:', e);
     } finally {
       clearTimeout(timeout);
       controller.abort();
@@ -2792,6 +2800,13 @@ const HISTORY_RENDER_LIMIT = 200;
 // places, and bounds the panel's height on a many-model instance.
 const MODEL_DISTRIBUTION_LIMIT = 5;
 const DISPLAY_REQUEST_TIMEOUT_MS = 15000;
+// Latency percentiles over a long window (30-day, 90-day, all-time) are the
+// only dashboard answers that can take longer than the 15s display deadline:
+// the server allows its own recompute 30s, so a client abort at 15s would
+// discard an answer that is about to arrive and make the next poll start
+// over. This deadline sits above the server's budget, so what the reader sees
+// is the server's answer or its own timeout, never a bare abort.
+const HEAVY_REQUEST_TIMEOUT_MS = 35000;
 
 function cancelTabRequests(name) {
   if (name === 'settings') {
@@ -3045,7 +3060,12 @@ async function refreshOverviewUsage() {
   const seq = ++overviewLoadSeq;
   overviewRequest?.abort();
   const controller = overviewRequest = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), DISPLAY_REQUEST_TIMEOUT_MS);
+  // The 30/90-day ranges carry a latency aggregate the server may spend up to
+  // its 30s budget on; aborting at the standard 15s deadline would discard the
+  // answer and restart the work on the next poll (see HEAVY_REQUEST_TIMEOUT_MS).
+  let timedOut = false;
+  const overviewTimeoutMs = overviewDays >= 30 ? HEAVY_REQUEST_TIMEOUT_MS : DISPLAY_REQUEST_TIMEOUT_MS;
+  const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, overviewTimeoutMs);
   const query = params.toString();
   const changed = overviewQuery !== query;
   if (changed || !lastOverviewView) {
@@ -3080,6 +3100,16 @@ async function refreshOverviewUsage() {
     renderOverviewUsage(usage, trend.trend || [], latency);
   } catch (e) {
     if (seq !== overviewLoadSeq) return;
+    if (timedOut) {
+      // Keep what is on screen (possibly the loading placeholders) and let
+      // the next poll ask again; the server's own timeout or answer arrives
+      // inside the longer deadline.
+      if (errorEl) {
+        errorEl.textContent = t('data.timeout');
+        errorEl.hidden = false;
+      }
+      return;
+    }
     clearOverviewUsage();
     if (errorEl) {
       errorEl.textContent = t('data.loadFail') + e.message;

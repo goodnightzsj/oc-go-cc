@@ -202,7 +202,7 @@ async function checks() {
   get('analytics-end').value = '2026-11-01';
   const timers = new Map();
   let nextTimer = 0;
-  setTimeout = (fn, ms) => { assert.equal(ms,15000); timers.set(++nextTimer,fn); return nextTimer; };
+  setTimeout = (fn, ms) => { timers.set(++nextTimer,{fn,ms}); return nextTimer; };
   clearTimeout = id => timers.delete(id);
   const pending = [];
   fetch = (url, options) => new Promise((resolve, reject) => {
@@ -211,7 +211,8 @@ async function checks() {
     pending.push({url,signal,resolve:data=>resolve({ok:true,json:async()=>data})});
   });
   const timed = AnalyticsModule.load(true);
-  for (const fn of [...timers.values()]) fn();
+  assert.ok([...timers.values()].every(entry=>entry.ms===15000),'analytics requests use the display deadline');
+  for (const entry of [...timers.values()]) entry.fn();
   await timed;
   assert.equal(AnalyticsModule.loading,false);
   assert.equal(AnalyticsModule.priceRequest,null);
@@ -231,6 +232,7 @@ async function checks() {
   assert.equal(AnalyticsModule.loading,false);
   activeTab = 'performance';
   const perf = PerfModule.refresh();
+  assert.ok([...timers.values()].some(entry=>entry.ms===HEAVY_REQUEST_TIMEOUT_MS),'performance request waits above the server budget');
   document.hidden = true;
   handleVisibilityChange();
   await perf;
@@ -270,6 +272,88 @@ async function checks() {
   assert.equal(calls,1);
   document.hidden = true; poll();
   assert.equal(calls,1,'background performance poll still ran');
+}
+`+platformBehaviorRunScript)
+}
+
+// A performance request that outlives the client deadline is not an error
+// the reader can act on: the banner says the server is slow and the next
+// poll asks again, and the table keeps its loading state instead of being
+// replaced by an unavailable row. The deadline itself sits above the server's
+// own 30s budget so the server's answer or timeout is what arrives.
+func TestPerformanceTimeoutKeepsLoadingState(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  activeTab = 'performance';
+  const get = id => document.getElementById(id);
+  const timers = new Map();
+  let nextTimer = 0;
+  setTimeout = (fn, ms) => { timers.set(++nextTimer, {fn, ms}); return nextTimer; };
+  clearTimeout = id => timers.delete(id);
+  const pending = [];
+  fetch = (url, options) => new Promise((resolve, reject) => {
+    const signal = options?.signal;
+    signal?.addEventListener('abort', () => reject(Object.assign(new Error('signal is aborted without reason'), {name: 'AbortError'})));
+    pending.push({url, signal, resolve: data => resolve({ok: true, json: async () => data})});
+  });
+  const timed = PerfModule.refresh();
+  assert.equal(pending.length, 1);
+  const deadline = [...timers.values()].find(entry => entry.ms === HEAVY_REQUEST_TIMEOUT_MS);
+  assert.ok(deadline, 'performance refresh used the heavy deadline');
+  deadline.fn();
+  await timed;
+  assert.equal(PerfModule.request, null);
+  assert.equal(timers.size, 0, 'timeout timers leaked');
+  assert.equal(get('perf-error').hidden, false, 'timeout must be visible');
+  assert.equal(get('perf-error').textContent, t('data.timeout'), 'banner explains the timeout rather than quoting an abort');
+  assert.equal(PerfModule.error, '', 'a timeout is not a terminal error state');
+  assert.ok(!get('perf-tbody').innerHTML.includes('unavailable'), 'timeout blanked the table into an error row');
+  assert.equal(PerfModule.data, null);
+  // The next poll retries the same query rather than reusing the dead request.
+  const retry = PerfModule.refresh();
+  assert.equal(pending.length, 2, 'timeout request was not retried');
+  pending[1].resolve([{provider: 'workbuddy', model: 'm', count: 1, success: 1, failed: 0, avg_ms: 100}]);
+  await retry;
+  assert.equal(get('perf-error').hidden, true);
+  assert.equal(PerfModule.error, '');
+}
+`+platformBehaviorRunScript)
+}
+
+// The overview's 30/90-day ranges carry the same latency aggregate the
+// Performance tab does, so they get the same longer deadline; when it expires
+// the view keeps what it showed (the loading placeholders) and the banner says
+// the server is slow, instead of blanking the cards into an error state.
+func TestOverviewHeavyRangeTimeoutKeepsView(t *testing.T) {
+	runPlatformBehavior(t, platformBehaviorDOMScript+`
+async function checks() {
+  activeTab = 'overview';
+  overviewDays = 30;
+  const get = id => document.getElementById(id);
+  const timers = new Map();
+  let nextTimer = 0;
+  setTimeout = (fn, ms) => { timers.set(++nextTimer, {fn, ms}); return nextTimer; };
+  clearTimeout = id => timers.delete(id);
+  fetch = (url, options) => new Promise((resolve, reject) => {
+    const signal = options?.signal;
+    signal?.addEventListener('abort', () => reject(Object.assign(new Error('signal is aborted without reason'), {name: 'AbortError'})));
+  });
+  const run = refreshOverviewUsage();
+  const deadline = [...timers.values()].find(entry => entry.ms === HEAVY_REQUEST_TIMEOUT_MS);
+  assert.ok(deadline, '30-day overview used the display deadline instead of the heavy one');
+  assert.ok(![...timers.values()].some(entry => entry.ms === DISPLAY_REQUEST_TIMEOUT_MS), '30-day overview also armed the display deadline');
+  deadline.fn();
+  await run;
+  assert.equal(get('overview-error').hidden, false);
+  assert.equal(get('overview-error').textContent, t('data.timeout'));
+  assert.equal(get('m-total').textContent, '…', 'a timeout blanked the overview cards');
+  assert.equal(timers.size, 0, 'timeout timers leaked');
+  overviewDays = 7;
+  const light = refreshOverviewUsage();
+  assert.ok([...timers.values()].every(entry => entry.ms === DISPLAY_REQUEST_TIMEOUT_MS), '7-day overview kept the display deadline');
+  for (const entry of [...timers.values()]) entry.fn();
+  await light;
+  assert.equal(get('overview-error').textContent, t('data.timeout'));
 }
 `+platformBehaviorRunScript)
 }

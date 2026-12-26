@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -100,40 +101,61 @@ func (l *Latency) Snapshot(ctx context.Context, since time.Time) (*LatencySnapsh
 	if !since.IsZero() {
 		since = since.UTC().Truncate(time.Minute)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := l.db.lockAggregate(ctx); err != nil {
-		return nil, err
-	}
-	defer func() { <-l.db.aggregateLoad }()
-
-	revision, err := l.db.historyRevision(ctx)
-	if err != nil {
-		return nil, err
-	}
 	key := since.UTC().Format(time.RFC3339Nano) + "\x1f" + l.provider
 	if since.IsZero() {
 		key = allTimeKeyPrefix + l.provider
 	}
-	if cached, ok := l.db.cachedLatency(key, revision); ok {
-		return cached, nil
-	}
-	// The all-time snapshot ("range=all" passes the zero time) is the one
-	// answer the dashboard asks for that has no window to shrink it: every
-	// revision bump - one per new request - used to invalidate it and re-pull
-	// 83k sample rows through the pure-Go driver, 13-25s on a loaded host.
-	// A request landing does not move an all-time percentile table, so this
-	// entry may outlive its revision for a short TTL. Bounded windows keep
-	// the strict revision check: their answers do move with the window edge.
+	// A stale all-time entry is served before the aggregate slot is taken:
+	// right after a request lands, the dashboard's polls queue behind a cold
+	// recompute that the TTL already makes unnecessary.
 	if since.IsZero() {
 		if cached, ok := l.db.cachedLatencyTTL(key, latencyAllTTL); ok {
 			return cached, nil
 		}
 	}
 
+	// The all-time answer has a last resort the bounded windows do not: when
+	// its recompute fails, the entry the TTL just expired is a better answer
+	// than an error. It is the one table that cannot shrink its scan (83k
+	// rows through the pure-Go driver), so under load it is the one that can
+	// miss its budget.
+	var staleAllTime *LatencySnapshot
+	if since.IsZero() {
+		staleAllTime, _ = l.db.cachedLatencyAny(key)
+	}
+	fail := func(err error) (*LatencySnapshot, error) {
+		if staleAllTime != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			return staleAllTime, nil
+		}
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := l.db.lockAggregate(ctx); err != nil {
+		return fail(err)
+	}
+	defer func() { <-l.db.aggregateLoad }()
+
+	// Read the revision inside the slot: a concurrent recompute may have
+	// stored a fresh entry while this call was waiting for it.
+	revision, err := l.db.historyRevision(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	if cached, ok := l.db.cachedLatency(key, revision); ok {
+		return cached, nil
+	}
+	if since.IsZero() {
+		// Re-check under the slot: the TTL entry may have been stored while
+		// this call waited.
+		if cached, ok := l.db.cachedLatencyTTL(key, latencyAllTTL); ok {
+			return cached, nil
+		}
+	}
 	snapshot, err := l.loadSnapshot(ctx, since)
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 	l.db.storeLatency(key, revision, snapshot)
 	return snapshot, nil
@@ -314,6 +336,17 @@ func (d *Database) cachedLatency(key, revision string) (*LatencySnapshot, bool) 
 	if d.latencyRevision != revision {
 		return nil, false
 	}
+	snapshot, ok := d.latencies[key]
+	return snapshot, ok
+}
+
+// cachedLatencyAny returns whatever entry the map holds for key, whatever its
+// revision. Callers decide whether it is fresh enough: cachedLatency for a
+// revision check, cachedLatencyTTL for the all-time path, or this one as the
+// last resort when a recompute fails.
+func (d *Database) cachedLatencyAny(key string) (*LatencySnapshot, bool) {
+	d.latencyMu.Lock()
+	defer d.latencyMu.Unlock()
 	snapshot, ok := d.latencies[key]
 	return snapshot, ok
 }

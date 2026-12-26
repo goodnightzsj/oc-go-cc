@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -217,5 +218,42 @@ func TestLatencyAllTimeSnapshotOutlivesRevisionForTTL(t *testing.T) {
 	}
 	if len(after.Stats) != 1 || after.Stats[0].Count != 3 {
 		t.Fatalf("bounded window did not see the new row: %+v", after.Stats)
+	}
+}
+
+func TestLatencyAllTimeStaleEntryAnswersWhenRecomputeFails(t *testing.T) {
+	db := newCostTestDB(t)
+	latency := NewLatency(db)
+	all := time.Time{}
+	if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+		VALUES ('a', 'commandcode', 'm', '2026-09-10T03:00:00Z', 100, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	first, err := latency.Snapshot(t.Context(), all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Age the entry past the TTL and bump the revision: the next call has to
+	// recompute, not serve the TTL entry.
+	db.latencyMu.Lock()
+	db.latencyAt[allTimeKeyPrefix] = time.Now().Add(-2 * latencyAllTTL)
+	db.latencyMu.Unlock()
+	if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+		VALUES ('b', 'commandcode', 'm', '2026-09-10T04:00:00Z', 200, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	// The recompute runs under the caller's deadline; an expired one fails it.
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	got, err := latency.Snapshot(expired, all)
+	if err != nil {
+		t.Fatalf("stale all-time entry should answer when recompute fails: %v", err)
+	}
+	if got != first {
+		t.Fatalf("expected the stale entry, got %+v", got)
+	}
+	// A bounded window with no entry still reports the failure.
+	if _, err := latency.Snapshot(expired, time.Date(2026, 9, 10, 2, 30, 0, 0, time.UTC)); err == nil {
+		t.Fatal("cold bounded window must not invent an answer")
 	}
 }

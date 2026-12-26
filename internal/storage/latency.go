@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -111,8 +112,23 @@ func (l *Latency) Snapshot(ctx context.Context, since time.Time) (*LatencySnapsh
 		return nil, err
 	}
 	key := since.UTC().Format(time.RFC3339Nano) + "\x1f" + l.provider
+	if since.IsZero() {
+		key = allTimeKeyPrefix + l.provider
+	}
 	if cached, ok := l.db.cachedLatency(key, revision); ok {
 		return cached, nil
+	}
+	// The all-time snapshot ("range=all" passes the zero time) is the one
+	// answer the dashboard asks for that has no window to shrink it: every
+	// revision bump - one per new request - used to invalidate it and re-pull
+	// 83k sample rows through the pure-Go driver, 13-25s on a loaded host.
+	// A request landing does not move an all-time percentile table, so this
+	// entry may outlive its revision for a short TTL. Bounded windows keep
+	// the strict revision check: their answers do move with the window edge.
+	if since.IsZero() {
+		if cached, ok := l.db.cachedLatencyTTL(key, latencyAllTTL); ok {
+			return cached, nil
+		}
 	}
 
 	snapshot, err := l.loadSnapshot(ctx, since)
@@ -122,6 +138,11 @@ func (l *Latency) Snapshot(ctx context.Context, since time.Time) (*LatencySnapsh
 	l.db.storeLatency(key, revision, snapshot)
 	return snapshot, nil
 }
+
+// latencyAllTTL is how long the all-time latency snapshot may outlive a
+// revision bump. The Performance tab polls every 6s; a minute of staleness on
+// an all-time table is invisible, and the recompute it avoids is 13-25s.
+const latencyAllTTL = time.Minute
 
 // loadSnapshot answers both performance panels from one scan of the window.
 //
@@ -297,15 +318,50 @@ func (d *Database) cachedLatency(key, revision string) (*LatencySnapshot, bool) 
 	return snapshot, ok
 }
 
+// cachedLatencyTTL returns an entry computed less than ttl ago, whatever the
+// current revision - the TTL path for the all-time snapshot. The map is
+// cleared whenever a new revision is stored, so a stale entry can only
+// survive from the last store; its stamp decides whether it is young enough.
+func (d *Database) cachedLatencyTTL(key string, ttl time.Duration) (*LatencySnapshot, bool) {
+	d.latencyMu.Lock()
+	defer d.latencyMu.Unlock()
+	snapshot, ok := d.latencies[key]
+	if !ok {
+		return nil, false
+	}
+	stamped, ok := d.latencyAt[key]
+	if !ok || time.Since(stamped) > ttl {
+		return nil, false
+	}
+	return snapshot, true
+}
+
 func (d *Database) storeLatency(key, revision string, snapshot *LatencySnapshot) {
 	d.latencyMu.Lock()
 	defer d.latencyMu.Unlock()
 	if d.latencyRevision != revision || len(d.latencies) >= latencyCacheLimit {
-		d.latencies = make(map[string]*LatencySnapshot, latencyCacheLimit)
+		// A new revision invalidates every bounded-window answer, but the
+		// all-time entry is kept: its TTL, not the revision, is what expires
+		// it (see Snapshot). The zero-time key is the only one that survives.
+		kept := map[string]*LatencySnapshot{}
+		keptAt := map[string]time.Time{}
+		for k, v := range d.latencies {
+			if strings.HasPrefix(k, allTimeKeyPrefix) {
+				kept[k] = v
+				keptAt[k] = d.latencyAt[k]
+			}
+		}
+		d.latencies = kept
+		d.latencyAt = keptAt
 		d.latencyRevision = revision
 	}
 	d.latencies[key] = snapshot
+	d.latencyAt[key] = time.Now()
 }
+
+// allTimeKeyPrefix identifies the zero-time (range=all) snapshot keys that
+// survive a revision bump for latencyAllTTL.
+const allTimeKeyPrefix = "all\x1f"
 
 func calculateStats(model string, samples []int64) ModelLatencyStats {
 	if len(samples) == 0 {

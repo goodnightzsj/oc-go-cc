@@ -62,9 +62,13 @@ type Database struct {
 	activityRevision string
 
 	// latency caches the performance panel's answer, validated the same way.
+	// latencyAt stamps when each entry was computed: the all-time snapshot is
+	// allowed to outlive a revision bump for a short TTL (see Snapshot), and
+	// the stamp is what that check reads.
 	latencyMu       sync.Mutex
 	latencies       map[string]*LatencySnapshot
 	latencyRevision string
+	latencyAt       map[string]time.Time
 
 	// channels caches the history filter's channel list. It is a GROUP BY over
 	// every row with a non-null channel, requested on the same three-second

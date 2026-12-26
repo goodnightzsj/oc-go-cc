@@ -173,3 +173,49 @@ func TestLatencyWindowComparesInstantsNotStrings(t *testing.T) {
 		t.Errorf("success count = %d, want 2 (the 02:00Z offset row must stay out)", got)
 	}
 }
+
+// The all-time snapshot ("range=all") survives a revision bump for its TTL:
+// recomputing it means pulling 83k sample rows through the pure-Go driver
+// (13-25s on a loaded host), and one new request does not move an all-time
+// percentile table. A bounded window keeps the strict revision check.
+func TestLatencyAllTimeSnapshotOutlivesRevisionForTTL(t *testing.T) {
+	db := newCostTestDB(t)
+	latency := NewLatency(db)
+	all := time.Time{}
+	if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+		VALUES ('a', 'commandcode', 'm', '2026-09-10T03:00:00Z', 100, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	first, err := latency.Snapshot(t.Context(), all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new row bumps the revision. Within the TTL the same pointer comes back.
+	if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+		VALUES ('b', 'commandcode', 'm', '2026-09-10T04:00:00Z', 200, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := latency.Snapshot(t.Context(), all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cached != first {
+		t.Fatalf("all-time snapshot was recomputed inside its TTL: %+v vs %+v", cached, first)
+	}
+	// A bounded window is NOT served from the pre-revision entry.
+	since := time.Date(2026, 9, 10, 2, 30, 0, 0, time.UTC)
+	if _, err := latency.Snapshot(t.Context(), since); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().Exec(`INSERT INTO requests (id, provider, model, start_time, duration_ms, details_known, success)
+		VALUES ('c', 'commandcode', 'm', '2026-09-10T05:00:00Z', 300, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	after, err := latency.Snapshot(t.Context(), since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Stats) != 1 || after.Stats[0].Count != 3 {
+		t.Fatalf("bounded window did not see the new row: %+v", after.Stats)
+	}
+}

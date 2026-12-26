@@ -62,6 +62,18 @@ func (w Window) cacheKey() string {
 	}, "\x1f")
 }
 
+// endsBeforeToday reports whether the window closes before the current UTC
+// day began. Such a window holds only rows from completed days, so a request
+// landing today cannot change its totals - which is what lets its cache entry
+// outlive a revision bump (see TokenSummary). Windows that reach into today,
+// including the trailing "last minute" and the all-retained window, stay
+// revision-checked.
+func (w Window) endsBeforeToday() bool {
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return !w.end.IsZero() && !w.end.After(today)
+}
+
 // Window returns the window covering the last N UTC calendar days, today
 // included: days=7 spans from 00:00 UTC six days ago through now. Non-positive
 // days means 30.
@@ -619,11 +631,25 @@ func (a *Analytics) TokenSummary(ctx context.Context, window Window) (*TokenSumm
 	if cached, ok := a.db.cachedTokenSummary(key, revision); ok {
 		return cached, nil
 	}
+	// A window that ends before today's UTC midnight is closed: requests
+	// landing today cannot change its totals, yet the global revision bumps
+	// with every new request and used to re-scan the previous period (19k
+	// rows, ~1.2s on a loaded host) on each of the overview's 3s polls. A
+	// closed window's entry may outlive its revision for a short TTL.
+	if window.endsBeforeToday() {
+		if cached, ok := a.db.cachedTokenSummaryTTL(key, tokenSummaryClosedTTL); ok {
+			return cached, nil
+		}
+	}
 	summary, err := a.queryTokenSummary(ctx, window)
 	if err != nil {
 		return nil, err
 	}
-	a.db.storeTokenSummary(key, revision, summary)
+	if window.endsBeforeToday() {
+		a.db.storeTokenSummaryTTL(key, summary)
+	} else {
+		a.db.storeTokenSummary(key, revision, summary)
+	}
 	return summary, nil
 }
 
@@ -702,6 +728,53 @@ func (d *Database) storeTokenSummary(key, revision string, summary *TokenSummary
 		d.tokenSummaryRev = revision
 	}
 	d.tokenSummaries[key] = summary
+}
+
+// tokenSummaryClosedTTL is how long a closed window's token summary may
+// outlive a revision bump. The previous period's totals do not move while
+// today's requests land; a minute of staleness on that comparison is
+// invisible, and the recompute it avoids is a full-window scan.
+const tokenSummaryClosedTTL = time.Minute
+
+// closedTokenSummaries holds the token summaries of closed windows (windows
+// ending before today's UTC midnight). It is separate from tokenSummaries
+// because a revision bump clears that map; a closed window's totals cannot
+// change with today's requests, so its entry stays valid across bumps for
+// tokenSummaryClosedTTL and the stamp decides expiry.
+type closedTokenSummary struct {
+	summary *TokenSummary
+	stored  time.Time
+}
+
+func (d *Database) cachedTokenSummaryTTL(key string, ttl time.Duration) (*TokenSummary, bool) {
+	d.analyticsMu.Lock()
+	defer d.analyticsMu.Unlock()
+	entry, ok := d.closedTokenSummaries[key]
+	if !ok || time.Since(entry.stored) > ttl {
+		return nil, false
+	}
+	return entry.summary, true
+}
+
+func (d *Database) storeTokenSummaryTTL(key string, summary *TokenSummary) {
+	d.analyticsMu.Lock()
+	defer d.analyticsMu.Unlock()
+	if d.closedTokenSummaries == nil {
+		d.closedTokenSummaries = make(map[string]closedTokenSummary, analyticsCacheLimit)
+	}
+	if len(d.closedTokenSummaries) >= analyticsCacheLimit {
+		// Drop the oldest entry so a script sweeping closed windows cannot
+		// grow the map without bound.
+		oldestKey := ""
+		var oldest time.Time
+		for k, v := range d.closedTokenSummaries {
+			if oldestKey == "" || v.stored.Before(oldest) {
+				oldestKey, oldest = k, v.stored
+			}
+		}
+		delete(d.closedTokenSummaries, oldestKey)
+	}
+	d.closedTokenSummaries[key] = closedTokenSummary{summary: summary, stored: time.Now()}
 }
 
 // ModelBreakdown returns usage stats per model for a resolved window.

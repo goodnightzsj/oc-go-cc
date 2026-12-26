@@ -63,3 +63,46 @@ func TestTokenSummaryMatchesSnapshotAndCachesByRevision(t *testing.T) {
 		t.Fatalf("cache did not follow the new revision: before=%d after=%d", direct.TotalRequests, after.TotalRequests)
 	}
 }
+
+func TestClosedWindowTokenSummarySurvivesRevisionBumpForTTL(t *testing.T) {
+	db := newCostTestDB(t)
+	repo := NewRequests(db)
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	a := NewAnalytics(db)
+	closed, err := a.WindowBetween(today.AddDate(0, 0, -7), today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := a.Window(7)
+
+	if err := repo.Insert(history.RequestRecord{ID: "old", Model: "m1", Provider: "workbuddy", StartTime: today.Add(-24 * time.Hour), InputTokens: 10, Success: true, OutcomeKnown: true}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := a.TokenSummary(t.Context(), closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.TokenSummary(t.Context(), open); err != nil {
+		t.Fatal(err)
+	}
+	// A new row today bumps the revision. The closed window cannot contain it,
+	// so the cached answer survives; the open window must see it.
+	if err := repo.Insert(history.RequestRecord{ID: "new", Model: "m1", Provider: "workbuddy", StartTime: now, InputTokens: 5, Success: true, OutcomeKnown: true}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := a.TokenSummary(t.Context(), closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != first {
+		t.Fatalf("closed window was recomputed inside its TTL: %+v vs %+v", after, first)
+	}
+	opened, err := a.TokenSummary(t.Context(), open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened.TotalRequests != 2 {
+		t.Fatalf("open window did not see the new row: %+v", opened)
+	}
+}

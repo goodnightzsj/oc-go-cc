@@ -53,6 +53,11 @@ type Database struct {
 	hourlyRevision    string
 	tokenSummaries    map[string]*TokenSummary
 	tokenSummaryRev   string
+	// closedTokenSummaries holds token summaries for windows that end before
+	// today's UTC midnight. No request landing today can change those totals,
+	// so their entries survive revision bumps for tokenSummaryClosedTTL (see
+	// TokenSummary) instead of being cleared with the rest.
+	closedTokenSummaries map[string]closedTokenSummary
 	// activity holds the per-minute request counts behind the overview's
 	// live pulse. It is one small indexed query over the trailing half hour
 	// and has its own map for the same reason the hourly trend does: the

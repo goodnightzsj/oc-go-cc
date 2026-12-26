@@ -266,7 +266,10 @@ func (r *CatalogRepo) Load(ctx context.Context) (*IndexedCatalog, error) {
 		return nil, err
 	}
 
-	rows, err = r.db.DB().QueryContext(ctx, `
+	// A separate variable, not a reassignment of rows: the deferred close above
+	// captures rows by reference, so reassigning it made a failed second query
+	// (which leaves rows nil) close a nil *sql.Rows and panic.
+	modelRows, err := r.db.DB().QueryContext(ctx, `
 		SELECT id, provider, name, context_window, max_output_tokens, cost_input_per_m, cost_output_per_m, cost_tiers,
 		       supports_tools, supports_vision, supports_reasoning
 		FROM models
@@ -274,9 +277,9 @@ func (r *CatalogRepo) Load(ctx context.Context) (*IndexedCatalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
+	defer func() { _ = modelRows.Close() }()
 
-	for rows.Next() {
+	for modelRows.Next() {
 		var m Model
 		var provider string
 		var displayName string
@@ -285,7 +288,7 @@ func (r *CatalogRepo) Load(ctx context.Context) (*IndexedCatalog, error) {
 		var tiersJSON sql.NullString
 		var supportsTools, supportsVision, supportsReasoning int
 
-		if err := rows.Scan(&m.ID, &provider, &displayName, &contextWindow, &maxOutputTokens, &costInput, &costOutput, &tiersJSON,
+		if err := modelRows.Scan(&m.ID, &provider, &displayName, &contextWindow, &maxOutputTokens, &costInput, &costOutput, &tiersJSON,
 			&supportsTools, &supportsVision, &supportsReasoning); err != nil {
 			return nil, err
 		}
@@ -314,7 +317,7 @@ func (r *CatalogRepo) Load(ctx context.Context) (*IndexedCatalog, error) {
 		models[m.ID] = m
 	}
 
-	if err := rows.Err(); err != nil {
+	if err := modelRows.Err(); err != nil {
 		return nil, err
 	}
 

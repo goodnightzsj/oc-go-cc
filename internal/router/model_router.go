@@ -308,24 +308,33 @@ func (r *ModelRouter) catalog(ctx context.Context) (*catalog.IndexedCatalog, err
 		r.catLoading = loaded
 		r.catMu.Unlock()
 
-		loadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		var cat *catalog.IndexedCatalog
 		var err error
+		completed := false
+		// Runs on panic too. Without it a panic inside the loader left
+		// catLoading set and loaded unclosed, so every later request waited on
+		// it forever and never wrote a response header.
+		defer func() {
+			r.catMu.Lock()
+			if completed {
+				r.cat, r.catErr = cat, err
+				if err == nil {
+					r.catCache = time.Now()
+				}
+			}
+			r.catLoading = nil
+			close(loaded)
+			r.catMu.Unlock()
+		}()
+
+		loadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if r.db != nil {
 			cat, err = catalog.LoadFromSQLite(loadCtx, r.db)
 		} else {
 			cat, err = catalog.Load(r.catalogPath)
 		}
 		cancel()
-
-		r.catMu.Lock()
-		r.cat, r.catErr = cat, err
-		if err == nil {
-			r.catCache = time.Now()
-		}
-		r.catLoading = nil
-		close(loaded)
-		r.catMu.Unlock()
+		completed = true
 		return cat, err
 	}
 }

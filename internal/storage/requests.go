@@ -418,6 +418,7 @@ func (r *Requests) Summary(ctx context.Context, q RequestQuery) (*RequestSummary
 		return cached, nil
 	}
 
+	useRollup := false
 	if summaryUnfiltered(q) {
 		// The rollup answers this query once it describes the current
 		// revision. A writer outside Requests.Insert (a CLI import, a cost
@@ -425,18 +426,31 @@ func (r *Requests) Summary(ctx context.Context, q RequestQuery) (*RequestSummary
 		// the rollup, so the marker no longer matches and the table is
 		// rebuilt here, once, under the aggregate gate every other caller is
 		// already waiting behind.
-		if err := r.ensureRollup(ctx, revision); err != nil {
-			return nil, err
-		}
+		//
+		// The rebuild gets its own budget rather than the caller's 10s: on a
+		// loaded host the full scan can take longer than one poll, and a
+		// rebuild killed by the caller's deadline rolls back and leaves the
+		// marker stale - every following poll would retry the whole scan. If
+		// the rebuild still cannot finish, this request answers from the
+		// direct scan instead of failing; the next poll tries again.
+		rebuildCtx, cancelRebuild := context.WithTimeout(context.WithoutCancel(ctx), rollupRebuildBudget)
+		err := r.ensureRollup(rebuildCtx, revision)
+		cancelRebuild()
+		useRollup = err == nil
 	}
 
-	summary, err := r.summarize(ctx, q)
+	summary, err := r.summarize(ctx, q, useRollup)
 	if err != nil {
 		return nil, err
 	}
 	r.db.storeSummary(key, revision, summary)
 	return summary, nil
 }
+
+// rollupRebuildBudget bounds one full rollup rebuild. It exceeds the Summary
+// call's own 10s because the rebuild is shared cache repair, not this
+// request's work: measured 8-11s on a 121k-row production history at load 40.
+const rollupRebuildBudget = 60 * time.Second
 
 // ensureRollup rebuilds requests_summary_rollup from the request rows when its
 // revision marker does not match the table's current revision. The rebuild is
@@ -505,10 +519,10 @@ func summaryUnfiltered(q RequestQuery) bool {
 		q.MinTokens == 0
 }
 
-func (r *Requests) summarize(ctx context.Context, q RequestQuery) (*RequestSummary, error) {
+func (r *Requests) summarize(ctx context.Context, q RequestQuery, useRollup bool) (*RequestSummary, error) {
 	var rows *sql.Rows
 	var err error
-	if summaryUnfiltered(q) {
+	if useRollup {
 		// The rollup holds one row per (model, provider, scenario, day)
 		// bucket with the sums summarize needs, so the whole-history summary
 		// is a ~174-row read instead of a GROUP BY over every request row.

@@ -287,7 +287,19 @@ func (a *Analytics) Summary(ctx context.Context, window Window) (*AnalyticsSnaps
 	if cached, ok := a.db.cachedAnalytics(key, revision); ok {
 		return cached, nil
 	}
-	snapshot, err := a.snapshot(ctx, window)
+	// The snapshot reads whole-day buckets from requests_summary_rollup when
+	// its revision marker is current, and direct-scans only the partial days
+	// at each end of the window. The rebuild shares the budget rule the
+	// history summary uses: it gets its own time under the aggregate gate so
+	// a loaded host does not kill it mid-way, and a failed rebuild falls back
+	// to the direct scan rather than failing the poll.
+	useRollup := false
+	rebuildCtx, cancelRebuild := context.WithTimeout(context.WithoutCancel(ctx), rollupRebuildBudget)
+	if err := (&Requests{db: a.db}).ensureRollup(rebuildCtx, revision); err == nil {
+		useRollup = true
+	}
+	cancelRebuild()
+	snapshot, err := a.snapshot(ctx, window, useRollup)
 	if err != nil {
 		return nil, err
 	}
@@ -385,9 +397,12 @@ func (b analyticBucket) generationTokensPerSecond() *float64 {
 // once here because the latency panel and the throughput column must not drift
 // apart: a request whose duration was never observed contributes to neither.
 const (
-	measuredLatency = observedOutcome + ` AND r.duration_ms > 0 ` +
-		`AND julianday(r.start_time) >= julianday(?)`
-	measuredThroughput = `r.details_known = 1 AND r.success = 1 ` +
+	// measuredLatencyRollup is the per-row latency population: an observed
+	// outcome with a measured duration. The window bound is the query's own
+	// WHERE, so the predicate carries no placeholder and the rollup write
+	// path, the rebuild and the direct scans can all share it.
+	measuredLatencyRollup = observedOutcome + ` AND duration_ms > 0`
+	measuredThroughput    = `r.details_known = 1 AND r.success = 1 ` +
 		`AND r.duration_ms > 0 AND r.output_tokens > 0`
 	// Keep this population aligned with history.RequestRecord.ContentTokensPerSecond.
 	measuredContentThroughput = measuredThroughput + ` AND r.streaming = 1 ` +
@@ -400,50 +415,95 @@ const (
 		`AND generation_duration_ms <= duration_ms AND generation_first_output_ms <= duration_ms - generation_duration_ms`
 )
 
-// snapshot runs the one scan every aggregate is folded from.
-func (a *Analytics) snapshot(ctx context.Context, window Window) (*AnalyticsSnapshot, error) {
-	rows, err := a.db.DB().QueryContext(ctx, `
+// snapshotColumns is the aggregate column list the snapshot folds: the same
+// order the direct scan selects and the rollup table stores (with errors
+// derived as known - successes, since the rollup keeps successes and
+// success_rows). Used by the partial-day direct scans so they stay identical
+// to the original full-window query.
+const snapshotColumns = `COUNT(*),
+	       COUNT(CASE WHEN ` + observedOutcome + ` AND r.success IN (0, 1) THEN 1 END),
+	       COALESCE(SUM(CASE WHEN ` + observedOutcome + ` AND r.success = 0 THEN 1 ELSE 0 END), 0),
+	       COALESCE(SUM(CASE WHEN ` + observedOutcome + ` AND r.success = 1 THEN 1 ELSE 0 END), 0),
+	       COALESCE(SUM(r.input_tokens), 0),
+	       COALESCE(SUM(r.output_tokens), 0),
+	       COALESCE(SUM(r.cache_read_tokens), 0),
+	       COALESCE(SUM(r.cache_creation_tokens), 0),
+	       COALESCE(SUM(r.cost_usd), 0),
+	       COUNT(r.cost_usd),
+	       COALESCE(SUM(CASE WHEN ` + observedOutcome + ` AND r.success IN (0, 1)
+	                         THEN COALESCE(r.candidate_position, r.attempt, 1) > 1 END), 0),
+	       COALESCE(SUM(CASE WHEN ` + measuredLatencyRollup + ` THEN r.duration_ms ELSE 0 END), 0),
+	       COUNT(CASE WHEN ` + measuredLatencyRollup + ` THEN 1 END),
+	       COALESCE(SUM(CASE WHEN ` + measuredThroughput + ` THEN r.output_tokens ELSE 0 END), 0),
+	       COALESCE(SUM(CASE WHEN ` + measuredThroughput + ` THEN r.duration_ms ELSE 0 END), 0),
+	       COALESCE(SUM(CASE WHEN ` + measuredContentThroughput + ` THEN r.output_tokens ELSE 0 END), 0),
+	       COALESCE(SUM(CASE WHEN ` + measuredContentThroughput + ` THEN r.message_end_ms - r.first_content_ms ELSE 0 END), 0),
+	       COUNT(CASE WHEN ` + measuredContentThroughput + ` THEN 1 END),
+	       COALESCE(SUM(CASE WHEN ` + measuredGenerationThroughput + ` THEN generation_output_tokens ELSE 0 END), 0),
+	       COALESCE(SUM(CASE WHEN ` + measuredGenerationThroughput + ` THEN generation_duration_ms ELSE 0 END), 0),
+	       COUNT(CASE WHEN ` + measuredGenerationThroughput + ` THEN 1 END)`
+
+// snapshotDirectQuery is the full-window direct scan: one row per (model,
+// provider label, scenario, day) bucket. The WHERE carries its own two time
+// bounds and the provider filter; snapshotColumns has no placeholders.
+func snapshotDirectQuery(where string) string {
+	return `
 		SELECT r.model,
 		       COALESCE(r.provider, '') AS provider_label,
 		       COALESCE(r.provider, 'unknown') AS provider_key,
-		       `+scenarioDimension+`,
+		       ` + scenarioDimension + `,
 		       DATE(r.start_time) AS day,
-		       COUNT(*),
-		       COUNT(CASE WHEN `+observedOutcome+` AND r.success IN (0, 1) THEN 1 END),
-		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 0 THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 1 THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(r.input_tokens), 0),
-		       COALESCE(SUM(r.output_tokens), 0),
-		       COALESCE(SUM(r.cache_read_tokens), 0),
-		       COALESCE(SUM(r.cache_creation_tokens), 0),
-		       COALESCE(SUM(r.cost_usd), 0),
-		       COUNT(r.cost_usd),
-		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success IN (0, 1)
-		                         THEN COALESCE(r.candidate_position, r.attempt, 1) > 1 END), 0),
-		       COALESCE(SUM(CASE WHEN `+measuredLatency+` THEN r.duration_ms ELSE 0 END), 0),
-		       COUNT(CASE WHEN `+measuredLatency+` THEN 1 END),
-		       COALESCE(SUM(CASE WHEN `+measuredThroughput+` THEN r.output_tokens ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN `+measuredThroughput+` THEN r.duration_ms ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN `+measuredContentThroughput+` THEN r.output_tokens ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN `+measuredContentThroughput+` THEN r.message_end_ms - r.first_content_ms ELSE 0 END), 0),
-		       COUNT(CASE WHEN `+measuredContentThroughput+` THEN 1 END),
-		       COALESCE(SUM(CASE WHEN `+measuredGenerationThroughput+` THEN generation_output_tokens ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN `+measuredGenerationThroughput+` THEN generation_duration_ms ELSE 0 END), 0),
-		       COUNT(CASE WHEN `+measuredGenerationThroughput+` THEN 1 END)
+		       ` + snapshotColumns + `
 		FROM requests r
-		WHERE julianday(r.start_time) >= julianday(?)
-		  AND julianday(r.start_time) < julianday(?)
-		  AND (julianday(r.start_time) >= julianday(?) OR r.usage_trusted = 1)
-		  AND (? = '' OR r.provider = ?)
+		WHERE ` + where + `
 		GROUP BY 1, 2, 4, 5
-	`, window.trusted.Format(time.RFC3339Nano), window.trusted.Format(time.RFC3339Nano),
-		window.requested.Format(time.RFC3339Nano), window.end.Format(time.RFC3339Nano),
-		window.trusted.Format(time.RFC3339Nano), window.provider, window.provider)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
+	`
+}
 
+// splitWindowByDay splits [from, to) into the inclusive range of whole UTC
+// days the rollup can answer (day strings, empty when there are none) and the
+// partial-day spans that still need a direct scan. A day is whole when its
+// midnight is at or after from and its next midnight is at or before to; the
+// remainder at each end is a partial span. A window inside a single day is
+// one partial span and no whole days.
+func splitWindowByDay(from, to time.Time) (firstDay, lastDay string, partials [][2]time.Time) {
+	dayStart := func(t time.Time) time.Time {
+		t = t.UTC()
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	from, to = from.UTC(), to.UTC()
+	if !from.Before(to) {
+		return "", "", nil
+	}
+	fromDay, toDay := dayStart(from), dayStart(to)
+	if fromDay.Equal(toDay) {
+		// The whole window lies inside one UTC day: nothing is a whole day.
+		return "", "", [][2]time.Time{{from, to}}
+	}
+	if from.After(fromDay) {
+		partials = append(partials, [2]time.Time{from, fromDay.AddDate(0, 0, 1)})
+		fromDay = fromDay.AddDate(0, 0, 1)
+	}
+	if to.After(toDay) {
+		partials = append(partials, [2]time.Time{toDay, to})
+	}
+	if fromDay.Before(toDay) {
+		firstDay = fromDay.Format("2006-01-02")
+		lastDay = toDay.AddDate(0, 0, -1).Format("2006-01-02")
+	}
+	return firstDay, lastDay, partials
+}
+
+// snapshot runs the scan every aggregate is folded from.
+//
+// With useRollup the window is split into whole UTC days (read from
+// requests_summary_rollup, whose buckets are the same (model, provider,
+// scenario, day) grouping) and the partial days at each end (direct-scanned
+// with the same column list). The 7-day window is six whole days plus today;
+// the 30- and 90-day windows are almost entirely rollup rows. Without it
+// (rollup rebuild failed, or an old database) the whole window is scanned
+// directly, which is what the snapshot always did.
+func (a *Analytics) snapshot(ctx context.Context, window Window, useRollup bool) (*AnalyticsSnapshot, error) {
 	models := map[modelGroup]*analyticBucket{}
 	providers := map[string]*analyticBucket{}
 	scenarios := map[string]*analyticBucket{}
@@ -459,19 +519,11 @@ func (a *Analytics) snapshot(ctx context.Context, window Window) (*AnalyticsSnap
 		return created
 	}
 
-	for rows.Next() {
-		var group modelGroup
-		var providerKey, scenario, day string
-		var b analyticBucket
-		if err := rows.Scan(&group.model, &group.provider, &providerKey, &scenario, &day,
-			&b.requests, &b.known, &b.errors, &b.successes,
-			&b.input, &b.output, &b.cacheRead, &b.cacheCreation,
-			&b.cost, &b.costRows, &b.fallbacks,
-			&b.latencySum, &b.latencyCount, &b.tpTokens, &b.tpDuration,
-			&b.contentTokens, &b.contentDuration, &b.contentSamples,
-			&b.generationTokens, &b.generationDuration, &b.generationSamples); err != nil {
-			return nil, err
-		}
+	// fold adds one bucket row. errors is derived from known - successes in
+	// the rollup path, where the table keeps successes and success_rows but
+	// not the error count.
+	fold := func(model, providerLabel, providerKey, scenario, day string, b analyticBucket) {
+		group := modelGroup{model: model, provider: providerLabel}
 		total.add(b)
 		if current, ok := models[group]; ok {
 			current.add(b)
@@ -483,8 +535,119 @@ func (a *Analytics) snapshot(ctx context.Context, window Window) (*AnalyticsSnap
 		bucketFor(scenarios, scenario).add(b)
 		bucketFor(days, day).add(b)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+
+	// scanDirect scans a span that lies at or after the trusted baseline: every
+	// row in it is in the window. The window's own semantics (rows before the
+	// baseline count only when usage_trusted = 1) are applied by scanPreTrusted
+	// for the [requested, trusted) span, and by the whole-window call when the
+	// rollup is unavailable.
+	scanDirect := func(from, to time.Time, preTrusted bool) error {
+		clause := `julianday(r.start_time) >= julianday(?)
+			  AND julianday(r.start_time) < julianday(?)
+			  AND (? = '' OR r.provider = ?)`
+		if preTrusted {
+			clause = `julianday(r.start_time) >= julianday(?)
+			  AND julianday(r.start_time) < julianday(?)
+			  AND r.usage_trusted = 1
+			  AND (? = '' OR r.provider = ?)`
+		}
+		rows, err := a.db.DB().QueryContext(ctx, snapshotDirectQuery(clause),
+			from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano), window.provider, window.provider)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var group modelGroup
+			var providerKey, scenario, day string
+			var b analyticBucket
+			if err := rows.Scan(&group.model, &group.provider, &providerKey, &scenario, &day,
+				&b.requests, &b.known, &b.errors, &b.successes,
+				&b.input, &b.output, &b.cacheRead, &b.cacheCreation,
+				&b.cost, &b.costRows, &b.fallbacks,
+				&b.latencySum, &b.latencyCount, &b.tpTokens, &b.tpDuration,
+				&b.contentTokens, &b.contentDuration, &b.contentSamples,
+				&b.generationTokens, &b.generationDuration, &b.generationSamples); err != nil {
+				return err
+			}
+			fold(group.model, group.provider, providerKey, scenario, day, b)
+		}
+		return rows.Err()
+	}
+
+	// The window is [requested, end) with rows before the trusted baseline
+	// admitted only when usage_trusted = 1. The rollup path therefore scans
+	// [requested, trusted) with that filter, reads whole days of
+	// [trusted, end) from the rollup, and direct-scans the partial days of
+	// [trusted, end) at each end.
+	preEnd := window.trusted
+	if window.end.Before(preEnd) {
+		preEnd = window.end
+	}
+	if window.requested.Before(preEnd) {
+		if err := scanDirect(window.requested, preEnd, true); err != nil {
+			return nil, err
+		}
+	}
+	if !useRollup {
+		if err := scanDirect(preEnd, window.end, false); err != nil {
+			return nil, err
+		}
+	} else {
+		firstDay, lastDay, partials := splitWindowByDay(preEnd, window.end)
+		if firstDay != "" {
+			rows, err := a.db.DB().QueryContext(ctx, `
+				SELECT model, provider, scenario, day,
+				       requests, successes, success_rows,
+				       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+				       cost_usd, cost_rows,
+				       fallbacks, latency_sum, latency_count, tp_tokens, tp_duration,
+				       content_tokens, content_duration, content_samples,
+				       generation_tokens, generation_duration, generation_samples
+				FROM requests_summary_rollup
+				WHERE requests > 0
+				  AND day >= ? AND day <= ?
+				  AND (? = '' OR provider = ?)
+				  AND EXISTS (SELECT 1 FROM requests)`, firstDay, lastDay, window.provider, window.provider)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var model, provider, scenario, day string
+				var b analyticBucket
+				var successes, successRows int64
+				if err := rows.Scan(&model, &provider, &scenario, &day,
+					&b.requests, &successes, &successRows,
+					&b.input, &b.output, &b.cacheRead, &b.cacheCreation,
+					&b.cost, &b.costRows,
+					&b.fallbacks, &b.latencySum, &b.latencyCount, &b.tpTokens, &b.tpDuration,
+					&b.contentTokens, &b.contentDuration, &b.contentSamples,
+					&b.generationTokens, &b.generationDuration, &b.generationSamples); err != nil {
+					_ = rows.Close()
+					return nil, err
+				}
+				b.successes = successes
+				b.known = successRows
+				b.errors = successRows - successes
+				providerKey := provider
+				if providerKey == "" {
+					providerKey = "unknown"
+				}
+				fold(model, provider, providerKey, scenario, day, b)
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			if err := rows.Close(); err != nil {
+				return nil, err
+			}
+		}
+		for _, span := range partials {
+			if err := scanDirect(span[0], span[1], false); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	out := &AnalyticsSnapshot{Summary: &TokenSummary{
@@ -641,7 +804,19 @@ func (a *Analytics) TokenSummary(ctx context.Context, window Window) (*TokenSumm
 			return cached, nil
 		}
 	}
-	summary, err := a.queryTokenSummary(ctx, window)
+	// The totals read whole-day buckets from requests_summary_rollup when the
+	// marker is current, and direct-scan only the partial days at each end.
+	// The all-retained window (36500 days) is 121k request rows direct but a
+	// ~174-row rollup read plus the partial days, which is what the overview's
+	// compare poll pays on every revision bump. A failed rebuild falls back
+	// to the direct scan like the snapshot does.
+	useRollup := false
+	rebuildCtx, cancelRebuild := context.WithTimeout(context.WithoutCancel(ctx), rollupRebuildBudget)
+	if err := (&Requests{db: a.db}).ensureRollup(rebuildCtx, revision); err == nil {
+		useRollup = true
+	}
+	cancelRebuild()
+	summary, err := a.queryTokenSummary(ctx, window, useRollup)
 	if err != nil {
 		return nil, err
 	}
@@ -653,43 +828,111 @@ func (a *Analytics) TokenSummary(ctx context.Context, window Window) (*TokenSumm
 	return summary, nil
 }
 
-// queryTokenSummary runs the same filtered scan the snapshot uses and keeps
-// only the window totals, without grouping by model or day. Every condition is
+// queryTokenSummary answers the window's totals: the whole days from the
+// rollup when useRollup, the partial days at each end by direct scan, or the
+// whole window direct when the rollup is unavailable. Every condition is
 // spelled exactly as in snapshot(): the shared outcome predicates carry bare
-// column names, and the snapshot query only resolves them because it selects
-// nothing by those names.
-func (a *Analytics) queryTokenSummary(ctx context.Context, window Window) (*TokenSummary, error) {
-	rows, err := a.db.DB().QueryContext(ctx, `
-		SELECT COUNT(*),
-		       COUNT(CASE WHEN `+observedOutcome+` AND r.success IN (0, 1) THEN 1 END),
-		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 0 THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(r.input_tokens), 0),
-		       COALESCE(SUM(r.output_tokens), 0),
-		       COALESCE(SUM(r.cache_read_tokens), 0),
-		       COALESCE(SUM(r.cache_creation_tokens), 0),
-		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 1 THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(r.cost_usd), 0),
-		       COUNT(r.cost_usd)
-		FROM requests r
-		WHERE julianday(r.start_time) >= julianday(?)
-		  AND julianday(r.start_time) < julianday(?)
-		  AND (julianday(r.start_time) >= julianday(?) OR r.usage_trusted = 1)
-		  AND (? = '' OR r.provider = ?)
-	`, window.requested.Format(time.RFC3339Nano), window.end.Format(time.RFC3339Nano),
-		window.trusted.Format(time.RFC3339Nano), window.provider, window.provider)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
+// column names, and the queries only resolve them because they select nothing
+// by those names.
+func (a *Analytics) queryTokenSummary(ctx context.Context, window Window, useRollup bool) (*TokenSummary, error) {
 	var b analyticBucket
-	if rows.Next() {
-		if err := rows.Scan(&b.requests, &b.known, &b.errors, &b.input, &b.output, &b.cacheRead, &b.cacheCreation,
-			&b.successes, &b.cost, &b.costRows); err != nil {
+	// scan covers a span at or after the trusted baseline; preTrusted adds the
+	// usage_trusted = 1 filter for the [requested, trusted) span, matching the
+	// snapshot's window semantics.
+	scan := func(from, to time.Time, preTrusted bool) error {
+		clause := `julianday(r.start_time) >= julianday(?)
+			  AND julianday(r.start_time) < julianday(?)
+			  AND (? = '' OR r.provider = ?)`
+		if preTrusted {
+			clause = `julianday(r.start_time) >= julianday(?)
+			  AND julianday(r.start_time) < julianday(?)
+			  AND r.usage_trusted = 1
+			  AND (? = '' OR r.provider = ?)`
+		}
+		rows, err := a.db.DB().QueryContext(ctx, `
+			SELECT COUNT(*),
+			       COUNT(CASE WHEN `+observedOutcome+` AND r.success IN (0, 1) THEN 1 END),
+			       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 0 THEN 1 ELSE 0 END), 0),
+			       COALESCE(SUM(r.input_tokens), 0),
+			       COALESCE(SUM(r.output_tokens), 0),
+			       COALESCE(SUM(r.cache_read_tokens), 0),
+			       COALESCE(SUM(r.cache_creation_tokens), 0),
+			       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 1 THEN 1 ELSE 0 END), 0),
+			       COALESCE(SUM(r.cost_usd), 0),
+			       COUNT(r.cost_usd)
+			FROM requests r
+			WHERE `+clause,
+			from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano), window.provider, window.provider)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		var part analyticBucket
+		if rows.Next() {
+			if err := rows.Scan(&part.requests, &part.known, &part.errors, &part.input, &part.output, &part.cacheRead, &part.cacheCreation,
+				&part.successes, &part.cost, &part.costRows); err != nil {
+				return err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		b.add(part)
+		return nil
+	}
+	preEnd := window.trusted
+	if window.end.Before(preEnd) {
+		preEnd = window.end
+	}
+	if window.requested.Before(preEnd) {
+		if err := scan(window.requested, preEnd, true); err != nil {
 			return nil, err
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if !useRollup {
+		if err := scan(preEnd, window.end, false); err != nil {
+			return nil, err
+		}
+	} else {
+		firstDay, lastDay, partials := splitWindowByDay(preEnd, window.end)
+		if firstDay != "" {
+			rows, err := a.db.DB().QueryContext(ctx, `
+				SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(success_rows), 0), COALESCE(SUM(successes), 0),
+				       COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+				       COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_creation_tokens), 0),
+				       COALESCE(SUM(cost_usd), 0), COALESCE(SUM(cost_rows), 0)
+				FROM requests_summary_rollup
+				WHERE requests > 0
+				  AND day >= ? AND day <= ?
+				  AND (? = '' OR provider = ?)
+				  AND EXISTS (SELECT 1 FROM requests)`, firstDay, lastDay, window.provider, window.provider)
+			if err != nil {
+				return nil, err
+			}
+			var part analyticBucket
+			if rows.Next() {
+				if err := rows.Scan(&part.requests, &part.known, &part.successes,
+					&part.input, &part.output, &part.cacheRead, &part.cacheCreation,
+					&part.cost, &part.costRows); err != nil {
+					_ = rows.Close()
+					return nil, err
+				}
+				part.errors = part.known - part.successes
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			if err := rows.Close(); err != nil {
+				return nil, err
+			}
+			b.add(part)
+		}
+		for _, span := range partials {
+			if err := scan(span[0], span[1], false); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return &TokenSummary{
 		TotalRequests:       b.requests,

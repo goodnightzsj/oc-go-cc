@@ -387,9 +387,40 @@ const summaryRollupSchema = `
 		total_tokens INTEGER NOT NULL DEFAULT 0,
 		cost_usd REAL NOT NULL DEFAULT 0,
 		cost_rows INTEGER NOT NULL DEFAULT 0,
+		fallbacks INTEGER NOT NULL DEFAULT 0,
+		latency_sum INTEGER NOT NULL DEFAULT 0,
+		latency_count INTEGER NOT NULL DEFAULT 0,
+		tp_tokens INTEGER NOT NULL DEFAULT 0,
+		tp_duration INTEGER NOT NULL DEFAULT 0,
+		content_tokens INTEGER NOT NULL DEFAULT 0,
+		content_duration INTEGER NOT NULL DEFAULT 0,
+		content_samples INTEGER NOT NULL DEFAULT 0,
+		generation_tokens INTEGER NOT NULL DEFAULT 0,
+		generation_duration INTEGER NOT NULL DEFAULT 0,
+		generation_samples INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (model, provider, scenario, day)
 	);
 `
+
+// summaryRollupColumnMigrations adds the analytics columns to a rollup table
+// created by an older build. They hold the per-bucket aggregates the analytics
+// snapshot folds (latency, throughput, generation), so the snapshot can read
+// whole-day buckets from the rollup instead of scanning every request row.
+// Existing rows keep the zero defaults; the marker no longer matches the
+// revision, so the first read rebuilds the table with every column filled.
+var summaryRollupColumnMigrations = []columnMigration{
+	{"requests_summary_rollup", "fallbacks", `ALTER TABLE requests_summary_rollup ADD COLUMN fallbacks INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "latency_sum", `ALTER TABLE requests_summary_rollup ADD COLUMN latency_sum INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "latency_count", `ALTER TABLE requests_summary_rollup ADD COLUMN latency_count INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "tp_tokens", `ALTER TABLE requests_summary_rollup ADD COLUMN tp_tokens INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "tp_duration", `ALTER TABLE requests_summary_rollup ADD COLUMN tp_duration INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "content_tokens", `ALTER TABLE requests_summary_rollup ADD COLUMN content_tokens INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "content_duration", `ALTER TABLE requests_summary_rollup ADD COLUMN content_duration INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "content_samples", `ALTER TABLE requests_summary_rollup ADD COLUMN content_samples INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "generation_tokens", `ALTER TABLE requests_summary_rollup ADD COLUMN generation_tokens INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "generation_duration", `ALTER TABLE requests_summary_rollup ADD COLUMN generation_duration INTEGER NOT NULL DEFAULT 0`},
+	{"requests_summary_rollup", "generation_samples", `ALTER TABLE requests_summary_rollup ADD COLUMN generation_samples INTEGER NOT NULL DEFAULT 0`},
+}
 
 // summaryRollupMarkerKey names the schema_info row holding the revision the
 // rollup table describes.
@@ -401,8 +432,23 @@ const summaryRollupMarkerKey = "requests_summary_rollup_revision"
 // stale marker after a CLI import is healed. Doing it at open would spend
 // startup time on a table nobody may read this session.
 func (d *Database) initSummaryRollup(ctx context.Context) error {
-	_, err := d.db.ExecContext(ctx, summaryRollupSchema)
-	return err
+	if _, err := d.db.ExecContext(ctx, summaryRollupSchema); err != nil {
+		return err
+	}
+	added, err := d.applyColumnMigrations(ctx, summaryRollupColumnMigrations)
+	if err != nil {
+		return err
+	}
+	if added {
+		// A rollup table that predates the analytics columns holds zeros in
+		// them while its marker may still name the current revision. Clearing
+		// the marker makes the next read rebuild the table with every column
+		// filled rather than trusting the zero-filled rows.
+		if _, err := d.db.ExecContext(ctx, `DELETE FROM schema_info WHERE key = ?`, summaryRollupMarkerKey); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // rollupMarker reads the revision the rollup table describes.
@@ -651,37 +697,8 @@ func (d *Database) migrateColumns(ctx context.Context) error {
 		{"models", "cost_tiers", `ALTER TABLE models ADD COLUMN cost_tiers TEXT`},
 	}
 
-	present := map[string]map[string]bool{}
-	for _, m := range migrations {
-		columns, ok := present[m.table]
-		if !ok {
-			var err error
-			columns, err = d.tableColumns(ctx, m.table)
-			if err != nil {
-				return err
-			}
-			present[m.table] = columns
-		}
-		if columns[m.column] {
-			continue
-		}
-		if _, err := d.db.ExecContext(ctx, m.ddl); err != nil {
-			// Two connections opening the same file at once both see the column
-			// missing, and the second ALTER fails. That is not a broken schema -
-			// the column exists, which is what this migration wanted. Ask SQLite
-			// rather than reading the error text: the driver owns that wording.
-			after, recheckErr := d.tableColumns(ctx, m.table)
-			if recheckErr != nil {
-				return fmt.Errorf("%s: %w", m.ddl, err)
-			}
-			if !after[m.column] {
-				return fmt.Errorf("%s: %w", m.ddl, err)
-			}
-			slog.Info("column created by a concurrent opener", "table", m.table, "column", m.column)
-		}
-		// Record it so a second ADD to the same table in this pass cannot
-		// depend on the cache having been written before the DDL ran.
-		columns[m.column] = true
+	if _, err := d.applyColumnMigrations(ctx, migrations); err != nil {
+		return err
 	}
 
 	// Rows priced before cost_source existed were all estimates. Run once: on
@@ -742,6 +759,46 @@ func (d *Database) tableColumns(ctx context.Context, table string) (map[string]b
 		out[name] = true
 	}
 	return out, rows.Err()
+}
+
+// applyColumnMigrations adds each missing column. Shared by migrateColumns
+// (the requests/models tables) and initSummaryRollup (the rollup's analytics
+// columns, which arrived after the table existed on older databases).
+func (d *Database) applyColumnMigrations(ctx context.Context, migrations []columnMigration) (added bool, err error) {
+	present := map[string]map[string]bool{}
+	for _, m := range migrations {
+		columns, ok := present[m.table]
+		if !ok {
+			var err error
+			columns, err = d.tableColumns(ctx, m.table)
+			if err != nil {
+				return false, err
+			}
+			present[m.table] = columns
+		}
+		if columns[m.column] {
+			continue
+		}
+		if _, err := d.db.ExecContext(ctx, m.ddl); err != nil {
+			// Two connections opening the same file at once both see the column
+			// missing, and the second ALTER fails. That is not a broken schema -
+			// the column exists, which is what this migration wanted. Ask SQLite
+			// rather than reading the error text: the driver owns that wording.
+			after, recheckErr := d.tableColumns(ctx, m.table)
+			if recheckErr != nil {
+				return false, fmt.Errorf("%s: %w", m.ddl, err)
+			}
+			if !after[m.column] {
+				return false, fmt.Errorf("%s: %w", m.ddl, err)
+			}
+			slog.Info("column created by a concurrent opener", "table", m.table, "column", m.column)
+		}
+		added = true
+		// Record it so a second ADD to the same table in this pass cannot
+		// depend on the cache having been written before the DDL ran.
+		columns[m.column] = true
+	}
+	return added, nil
 }
 
 // normalizeRequestCreatedAt rewrites the RFC3339 spelling older versions wrote

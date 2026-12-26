@@ -169,16 +169,31 @@ func applyRollupDeltaTx(ctx context.Context, tx *sql.Tx, id string, sign int) er
 	// delete-side cleanup uses `requests <= 0` on the bucket keyed by the row.
 	q := `
 		INSERT INTO requests_summary_rollup (model, provider, scenario, day, requests, successes, success_rows,
-			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_rows)
-		SELECT model, COALESCE(provider, ''), ` + scenarioDimension + `, DATE(start_time),
+			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_rows,
+			fallbacks, latency_sum, latency_count, tp_tokens, tp_duration,
+			content_tokens, content_duration, content_samples,
+			generation_tokens, generation_duration, generation_samples)
+		SELECT r.model, COALESCE(r.provider, ''), ` + scenarioDimension + `, DATE(r.start_time),
 		       ?1 * 1,
-		       ?1 * CASE WHEN ` + observedOutcome + ` AND success = 1 THEN 1 ELSE 0 END,
-		       ?1 * CASE WHEN ` + observedOutcome + ` AND success IN (0, 1) THEN 1 ELSE 0 END,
-		       ?1 * COALESCE(input_tokens, 0), ?1 * COALESCE(output_tokens, 0),
-		       ?1 * COALESCE(cache_read_tokens, 0), ?1 * COALESCE(cache_creation_tokens, 0),
-		       ?1 * (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)),
-		       ?1 * COALESCE(cost_usd, 0), ?1 * CASE WHEN cost_usd IS NULL THEN 0 ELSE 1 END
-		FROM requests WHERE id = ?2
+		       ?1 * CASE WHEN ` + observedOutcome + ` AND r.success = 1 THEN 1 ELSE 0 END,
+		       ?1 * CASE WHEN ` + observedOutcome + ` AND r.success IN (0, 1) THEN 1 ELSE 0 END,
+		       ?1 * COALESCE(r.input_tokens, 0), ?1 * COALESCE(r.output_tokens, 0),
+		       ?1 * COALESCE(r.cache_read_tokens, 0), ?1 * COALESCE(r.cache_creation_tokens, 0),
+		       ?1 * (COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0) + COALESCE(r.cache_read_tokens, 0) + COALESCE(r.cache_creation_tokens, 0)),
+		       ?1 * COALESCE(r.cost_usd, 0), ?1 * CASE WHEN r.cost_usd IS NULL THEN 0 ELSE 1 END,
+		       ?1 * CASE WHEN ` + observedOutcome + ` AND r.success IN (0, 1)
+		                  THEN COALESCE(r.candidate_position, r.attempt, 1) > 1 ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredLatencyRollup + ` THEN r.duration_ms ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredLatencyRollup + ` THEN 1 ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredThroughput + ` THEN r.output_tokens ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredThroughput + ` THEN r.duration_ms ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredContentThroughput + ` THEN r.output_tokens ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredContentThroughput + ` THEN r.message_end_ms - r.first_content_ms ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredContentThroughput + ` THEN 1 ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredGenerationThroughput + ` THEN generation_output_tokens ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredGenerationThroughput + ` THEN generation_duration_ms ELSE 0 END,
+		       ?1 * CASE WHEN ` + measuredGenerationThroughput + ` THEN 1 ELSE 0 END
+		FROM requests r WHERE r.id = ?2
 		ON CONFLICT(model, provider, scenario, day) DO UPDATE SET
 			requests = requests + excluded.requests,
 			successes = successes + excluded.successes,
@@ -189,7 +204,18 @@ func applyRollupDeltaTx(ctx context.Context, tx *sql.Tx, id string, sign int) er
 			cache_creation_tokens = cache_creation_tokens + excluded.cache_creation_tokens,
 			total_tokens = total_tokens + excluded.total_tokens,
 			cost_usd = cost_usd + excluded.cost_usd,
-			cost_rows = cost_rows + excluded.cost_rows
+			cost_rows = cost_rows + excluded.cost_rows,
+			fallbacks = fallbacks + excluded.fallbacks,
+			latency_sum = latency_sum + excluded.latency_sum,
+			latency_count = latency_count + excluded.latency_count,
+			tp_tokens = tp_tokens + excluded.tp_tokens,
+			tp_duration = tp_duration + excluded.tp_duration,
+			content_tokens = content_tokens + excluded.content_tokens,
+			content_duration = content_duration + excluded.content_duration,
+			content_samples = content_samples + excluded.content_samples,
+			generation_tokens = generation_tokens + excluded.generation_tokens,
+			generation_duration = generation_duration + excluded.generation_duration,
+			generation_samples = generation_samples + excluded.generation_samples
 	`
 	if _, err := tx.ExecContext(ctx, q, sign, id); err != nil {
 		return err
@@ -479,19 +505,34 @@ func (r *Requests) ensureRollup(ctx context.Context, revision string) error {
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO requests_summary_rollup (model, provider, scenario, day, requests, successes, success_rows,
-			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_rows)
-		SELECT model, COALESCE(provider, ''), `+scenarioDimension+`, DATE(start_time),
+			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_rows,
+			fallbacks, latency_sum, latency_count, tp_tokens, tp_duration,
+			content_tokens, content_duration, content_samples,
+			generation_tokens, generation_duration, generation_samples)
+		SELECT r.model, COALESCE(r.provider, ''), `+scenarioDimension+`, DATE(r.start_time),
 		       COUNT(*),
-		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND success = 1 THEN 1 ELSE 0 END), 0),
-		       COUNT(CASE WHEN `+observedOutcome+` AND success IN (0, 1) THEN 1 END),
-		       COALESCE(SUM(COALESCE(input_tokens, 0)), 0),
-		       COALESCE(SUM(COALESCE(output_tokens, 0)), 0),
-		       COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0),
-		       COALESCE(SUM(COALESCE(cache_creation_tokens, 0)), 0),
-		       COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) +
-		                    COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)), 0),
-		       COALESCE(SUM(cost_usd), 0), COUNT(cost_usd)
-		FROM requests
+		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success = 1 THEN 1 ELSE 0 END), 0),
+		       COUNT(CASE WHEN `+observedOutcome+` AND r.success IN (0, 1) THEN 1 END),
+		       COALESCE(SUM(COALESCE(r.input_tokens, 0)), 0),
+		       COALESCE(SUM(COALESCE(r.output_tokens, 0)), 0),
+		       COALESCE(SUM(COALESCE(r.cache_read_tokens, 0)), 0),
+		       COALESCE(SUM(COALESCE(r.cache_creation_tokens, 0)), 0),
+		       COALESCE(SUM(COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0) +
+		                    COALESCE(r.cache_read_tokens, 0) + COALESCE(r.cache_creation_tokens, 0)), 0),
+		       COALESCE(SUM(r.cost_usd), 0), COUNT(r.cost_usd),
+		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND r.success IN (0, 1)
+		                         THEN COALESCE(r.candidate_position, r.attempt, 1) > 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN `+measuredLatencyRollup+` THEN r.duration_ms ELSE 0 END), 0),
+		       COUNT(CASE WHEN `+measuredLatencyRollup+` THEN 1 END),
+		       COALESCE(SUM(CASE WHEN `+measuredThroughput+` THEN r.output_tokens ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN `+measuredThroughput+` THEN r.duration_ms ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN `+measuredContentThroughput+` THEN r.output_tokens ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN `+measuredContentThroughput+` THEN r.message_end_ms - r.first_content_ms ELSE 0 END), 0),
+		       COUNT(CASE WHEN `+measuredContentThroughput+` THEN 1 END),
+		       COALESCE(SUM(CASE WHEN `+measuredGenerationThroughput+` THEN generation_output_tokens ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN `+measuredGenerationThroughput+` THEN generation_duration_ms ELSE 0 END), 0),
+		       COUNT(CASE WHEN `+measuredGenerationThroughput+` THEN 1 END)
+		FROM requests r
 		GROUP BY 1, 2, 3, 4`); err != nil {
 		return err
 	}

@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/routatic/proxy/internal/history"
+	"github.com/routatic/proxy/internal/metrics"
 )
 
 // The dashboard's analytics tab used to run five separate GROUP BY queries -
@@ -296,5 +298,126 @@ func TestAnalyticsSnapshotCacheSeparatesWindows(t *testing.T) {
 	if narrow.Summary.TotalRequests >= everything.Summary.TotalRequests {
 		t.Errorf("narrow window total = %d, want fewer than %d",
 			narrow.Summary.TotalRequests, everything.Summary.TotalRequests)
+	}
+}
+
+// The snapshot reads whole-day buckets from requests_summary_rollup and
+// direct-scans only the partial days at each end of the window. Both sources
+// must fold into the identical AnalyticsSnapshot - a drift between them would
+// silently change every panel depending on where the window's edges fall.
+func TestAnalyticsSnapshotRollupMatchesDirectScan(t *testing.T) {
+	db := newCostTestDB(t)
+	at := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC) // partial first day
+	firstContent, messageEnd := int64(1000), int64(4000)
+	records := []history.RequestRecord{
+		{ID: "d1-partial", Model: "alpha", Provider: "opencode-go", Scenario: "default", StartTime: at,
+			Duration: 4 * time.Second, Streaming: true, Success: true, Attempt: 2, OutputTokens: 100,
+			InputTokens: 10, FirstContentMs: &firstContent, MessageEndMs: &messageEnd,
+			GenerationSample: &metrics.GenerationSample{FirstOutputMs: 1000, DurationMs: 2000, OutputTokens: 100}},
+		{ID: "d2-whole-a", Model: "alpha", Provider: "opencode-go", StartTime: at.Add(14 * time.Hour), // 02:00 day2
+			Duration: 3 * time.Second, Streaming: true, Success: true, Attempt: 2, OutputTokens: 50, InputTokens: 20,
+			FirstContentMs: &firstContent, MessageEndMs: &messageEnd,
+			GenerationSample: &metrics.GenerationSample{FirstOutputMs: 500, DurationMs: 1500, OutputTokens: 50}},
+		{ID: "d2-whole-b", Model: "beta", Provider: "cline-pass", StartTime: at.Add(20 * time.Hour), // 08:00 day2
+			Duration: 2 * time.Second, Success: false, OutputTokens: 999, Attempt: 1},
+		{ID: "d3-partial", Model: "alpha", Provider: "opencode-go", StartTime: at.Add(40 * time.Hour), // 04:00 day3
+			Duration: time.Second, Streaming: true, Success: true, Attempt: 1, OutputTokens: 30,
+			FirstContentMs: &firstContent, MessageEndMs: &messageEnd,
+			GenerationSample: &metrics.GenerationSample{FirstOutputMs: 100, DurationMs: 500, OutputTokens: 30}},
+	}
+	for _, rec := range records {
+		insertCostRecord(t, db, rec)
+	}
+	// A raw insert bypasses the rollup: the revision advances without the
+	// table, so Summary must rebuild it before trusting it.
+	if _, err := db.DB().Exec(`INSERT INTO requests (id, model, provider, scenario, start_time, duration_ms, details_known, success, outcome_known, input_tokens, output_tokens)
+		VALUES ('raw', 'beta', 'cline-pass', 'default', '2026-10-21T03:00:00Z', 1000, 1, 1, 1, 7, 9)`); err != nil {
+		t.Fatal(err)
+	}
+
+	a := NewAnalytics(db)
+	for _, window := range []Window{
+		mustWindow(t, a, at, at.Add(48*time.Hour)),                   // partial day1 + whole day2 + partial day3
+		mustWindow(t, a, at.Add(12*time.Hour), at.Add(36*time.Hour)), // whole day2 only
+	} {
+		direct, err := a.snapshot(t.Context(), window, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		viaRollup, err := a.Summary(t.Context(), window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertSnapshotsEqual(t, viaRollup, direct)
+		for _, provider := range []string{"opencode-go", "cline-pass"} {
+			scoped := window.ForProvider(provider)
+			direct, err := a.snapshot(t.Context(), scoped, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			viaRollup, err := a.Summary(t.Context(), scoped)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertSnapshotsEqual(t, viaRollup, direct)
+		}
+	}
+}
+
+func mustWindow(t *testing.T, a *Analytics, from, to time.Time) Window {
+	t.Helper()
+	w, err := a.WindowBetween(from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func assertSnapshotsEqual(t *testing.T, got, want *AnalyticsSnapshot) {
+	t.Helper()
+	gotJSON, _ := json.Marshal(got)
+	wantJSON, _ := json.Marshal(want)
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("rollup snapshot differs from direct scan\nrollup: %s\ndirect: %s", gotJSON, wantJSON)
+	}
+}
+
+// The baseline cuts a window at an arbitrary instant: rows before it count
+// only when usage_trusted = 1. The rollup path splits the window at the
+// baseline (pre-trusted span filtered, whole days after it from the rollup,
+// partial days direct) and must agree with the single-query direct scan.
+func TestAnalyticsSnapshotRollupMatchesDirectScanWithBaseline(t *testing.T) {
+	db := newCostTestDB(t)
+	at := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	baseline := at // mid-day1
+	records := []history.RequestRecord{
+		{ID: "pre-trusted", Model: "alpha", Provider: "opencode-go", StartTime: at.Add(-2 * time.Hour), // 10:00 day1
+			Duration: time.Second, Success: true, InputTokens: 11, OutputTokens: 22},
+		{ID: "pre-untrusted", Model: "alpha", Provider: "opencode-go", StartTime: at.Add(-2 * time.Hour),
+			Duration: time.Second, Success: true, InputTokens: 111, OutputTokens: 222},
+		{ID: "post-baseline-day1", Model: "alpha", Provider: "opencode-go", StartTime: at.Add(2 * time.Hour), // 14:00 day1
+			Duration: time.Second, Streaming: true, Success: true, OutputTokens: 33},
+		{ID: "day2", Model: "alpha", Provider: "opencode-go", StartTime: at.Add(20 * time.Hour), // 08:00 day2
+			Duration: time.Second, Streaming: true, Success: true, OutputTokens: 44},
+	}
+	for _, rec := range records {
+		insertCostRecord(t, db, rec)
+	}
+	if _, err := db.DB().Exec(`UPDATE requests SET usage_trusted = 1 WHERE id = 'pre-trusted'`); err != nil {
+		t.Fatal(err)
+	}
+	a := &Analytics{db: db, baseline: baseline}
+	window := mustWindow(t, a, at.Add(-12*time.Hour), at.Add(36*time.Hour)) // 00:00 day1 .. 12:00 day3
+	direct, err := a.snapshot(t.Context(), window, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaRollup, err := a.Summary(t.Context(), window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSnapshotsEqual(t, viaRollup, direct)
+	if direct.Summary.TotalRequests != 3 {
+		t.Fatalf("fixture sanity: direct total = %d, want 3 (pre-trusted row included, pre-untrusted excluded)", direct.Summary.TotalRequests)
 	}
 }

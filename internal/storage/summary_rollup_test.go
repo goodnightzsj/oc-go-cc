@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -91,4 +92,53 @@ func TestSummaryRollupMatchesDirectScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSummaryMatchesDirect(t, db, "after raw delete")
+}
+
+// A rollup table created before the analytics columns existed must not be
+// trusted while those columns hold zeros: opening the database adds them and
+// clears the revision marker, so the next read rebuilds the table instead of
+// serving zero-filled latency and throughput figures.
+func TestRollupColumnMigrationInvalidatesMarker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollup-migrate.db")
+	db, err := Open(Config{DatabasePath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	insertCostRecord(t, db, history.RequestRecord{ID: "a", Model: "alpha", Provider: "opencode-go",
+		StartTime: at, Duration: 2 * time.Second, Success: true, Attempt: 2, OutputTokens: 100})
+	// Give the rollup a current marker, then strip the analytics columns to
+	// recreate the schema an older build left behind.
+	for _, col := range summaryRollupColumnMigrations {
+		if _, err := db.DB().Exec(`ALTER TABLE requests_summary_rollup DROP COLUMN ` + col.column); err != nil {
+			t.Fatalf("drop %s: %v", col.column, err)
+		}
+	}
+	rev, err := db.historyRevision(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().Exec(`INSERT INTO schema_info (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, summaryRollupMarkerKey, rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err = Open(Config{DatabasePath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, ok, err := db.rollupMarker(t.Context()); err != nil || ok {
+		t.Fatalf("marker after migration = %v (present=%v), want cleared", ok, ok)
+	}
+	snapshot, err := NewAnalytics(db).Summary(t.Context(), mustWindow(t, NewAnalytics(db), at, at.Add(time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Models) != 1 || snapshot.Models[0].AvgLatencyMs != 2000 || snapshot.Models[0].TokensPerSecond == 0 {
+		t.Fatalf("rebuilt rollup lost analytics columns: %+v", snapshot.Models)
+	}
 }

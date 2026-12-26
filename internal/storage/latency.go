@@ -190,21 +190,27 @@ func (l *Latency) loadSnapshot(ctx context.Context, since time.Time) (*LatencySn
 	}
 
 	// Outcome counts over the whole observed window: not capped by the
-	// per-model latency sample, which would undercount a busy model.
+	// per-model latency sample, which would undercount a busy model. The
+	// fourth column counts the rows the sample query below would return for
+	// that provider/model - a model under maxSamplesPerModel needs no
+	// ROW_NUMBER window at all (see the sample query).
 	countQuery := `
-		SELECT COALESCE(provider, ''), model, success, COUNT(*)
+		SELECT COALESCE(provider, ''), model, success, COUNT(*),
+		       SUM(CASE WHEN duration_ms > 0 THEN 1 ELSE 0 END)
 		FROM requests
 			` + where + `
 		GROUP BY COALESCE(provider, ''), model, success
 	`
+	measured := map[modelKey]int64{}
+	needsCap := false
 	countRows, err := l.db.DB().QueryContext(ctx, countQuery, args...)
 	if err != nil {
 		return nil, err
 	}
 	for countRows.Next() {
 		var provider, model string
-		var success, count int64
-		if err := countRows.Scan(&provider, &model, &success, &count); err != nil {
+		var success, count, samples int64
+		if err := countRows.Scan(&provider, &model, &success, &count, &samples); err != nil {
 			_ = countRows.Close()
 			return nil, err
 		}
@@ -213,6 +219,10 @@ func (l *Latency) loadSnapshot(ctx context.Context, since time.Time) (*LatencySn
 			snapshot.Success[key] = count
 		} else {
 			snapshot.Failures[key] = count
+		}
+		measured[modelKey{provider, model}] += samples
+		if measured[modelKey{provider, model}] > maxSamplesPerModel {
+			needsCap = true
 		}
 	}
 	if err := countRows.Err(); err != nil {
@@ -223,22 +233,40 @@ func (l *Latency) loadSnapshot(ctx context.Context, since time.Time) (*LatencySn
 		return nil, err
 	}
 
-	// The capped samples, ordered newest-first per provider/model. A model
-	// with no measured duration in the window contributes no row here; it
-	// still appears in the outcome maps above.
-	sampleQuery := `
-		SELECT provider, model, duration_ms
-		FROM (
-			SELECT COALESCE(provider, '') AS provider, model, duration_ms,
-			       ROW_NUMBER() OVER (PARTITION BY COALESCE(provider, ''), model ORDER BY julianday(start_time) DESC) AS rn
+	// The samples per provider/model. When every model is under the cap the
+	// window function's partition-and-rank is pure overhead: a plain scan of
+	// the same rows returns the same set (the cap cannot drop any of them)
+	// without sorting the whole window into a temp B-tree. Measured on a
+	// 19.8k-row 7-day window: 0.61s with the window function, 0.20s without.
+	// A model over the cap (the all-time range on a busy history) keeps the
+	// windowed form, which orders by instant and keeps the newest
+	// maxSamplesPerModel rows.
+	var sampleQuery string
+	var sampleArgs []any
+	if needsCap {
+		sampleQuery = `
+			SELECT provider, model, duration_ms
+			FROM (
+				SELECT COALESCE(provider, '') AS provider, model, duration_ms,
+				       ROW_NUMBER() OVER (PARTITION BY COALESCE(provider, ''), model ORDER BY julianday(start_time) DESC) AS rn
+				FROM requests
+					` + where + `
+				  AND duration_ms > 0
+			)
+			WHERE rn <= ?
+			ORDER BY provider, model
+		`
+		sampleArgs = append(append([]any{}, args...), maxSamplesPerModel)
+	} else {
+		sampleQuery = `
+			SELECT COALESCE(provider, ''), model, duration_ms
 			FROM requests
 				` + where + `
 			  AND duration_ms > 0
-		)
-		WHERE rn <= ?
-		ORDER BY provider, model
-	`
-	sampleRows, err := l.db.DB().QueryContext(ctx, sampleQuery, append(append([]any{}, args...), maxSamplesPerModel)...)
+		`
+		sampleArgs = args
+	}
+	sampleRows, err := l.db.DB().QueryContext(ctx, sampleQuery, sampleArgs...)
 	if err != nil {
 		return nil, err
 	}

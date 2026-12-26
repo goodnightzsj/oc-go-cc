@@ -282,6 +282,10 @@ func Open(cfg Config) (*Database, error) {
 		_ = database.Close()
 		return nil, fmt.Errorf("init history revision: %w", err)
 	}
+	if err := database.initSummaryRollup(ctx); err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("init summary rollup: %w", err)
+	}
 	if err := database.clearCatalogAPIKeys(ctx); err != nil {
 		_ = database.Close()
 		return nil, fmt.Errorf("clear persisted catalog API keys: %w", err)
@@ -341,6 +345,68 @@ func (d *Database) initHistoryRevision(ctx context.Context) error {
 		BEGIN UPDATE history_revision SET revision = revision + 1 WHERE id = 1; END;
 	`
 	return d.applyHistoryRevision(ctx, ddl)
+}
+
+// summaryRollupSchema is the incremental aggregate behind the unfiltered
+// history summary: one row per (model, provider, scenario, day) bucket - the
+// exact grouping Requests.summarize uses - holding the 11 sums that query
+// computes. On a 121k-row production history it is 174 rows, so reading it
+// costs nothing next to the 2-3s GROUP BY over every request row it replaces.
+//
+// It is maintained in Go, not by triggers. A trigger on requests would have to
+// reference columns the column-migration tests drop (outcome_known among
+// them), and SQLite refuses DROP COLUMN while a trigger names the column. The
+// write path is Requests.Insert, which updates the table and the revision
+// marker in the same transaction; anything else that writes requests (the
+// costs CLI, a reconcile, an old binary) advances history_revision without
+// touching the table, and the marker mismatch makes the next summary rebuild
+// it once from the request rows. That keeps the rollup a cache of the table,
+// never a second source.
+const summaryRollupSchema = `
+	CREATE TABLE IF NOT EXISTS requests_summary_rollup (
+		model TEXT NOT NULL,
+		provider TEXT NOT NULL,
+		scenario TEXT NOT NULL,
+		day TEXT NOT NULL,
+		requests INTEGER NOT NULL DEFAULT 0,
+		successes INTEGER NOT NULL DEFAULT 0,
+		success_rows INTEGER NOT NULL DEFAULT 0,
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+		total_tokens INTEGER NOT NULL DEFAULT 0,
+		cost_usd REAL NOT NULL DEFAULT 0,
+		cost_rows INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (model, provider, scenario, day)
+	);
+`
+
+// summaryRollupMarkerKey names the schema_info row holding the revision the
+// rollup table describes.
+const summaryRollupMarkerKey = "requests_summary_rollup_revision"
+
+// initSummaryRollup creates the rollup table. It deliberately does not
+// backfill here: the first Summary call after open sees the marker missing and
+// rebuilds from requests under the aggregate gate, which is also where a
+// stale marker after a CLI import is healed. Doing it at open would spend
+// startup time on a table nobody may read this session.
+func (d *Database) initSummaryRollup(ctx context.Context) error {
+	_, err := d.db.ExecContext(ctx, summaryRollupSchema)
+	return err
+}
+
+// rollupMarker reads the revision the rollup table describes.
+func (d *Database) rollupMarker(ctx context.Context) (string, bool, error) {
+	var value string
+	err := d.db.QueryRowContext(ctx, `SELECT value FROM schema_info WHERE key = ?`, summaryRollupMarkerKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return value, true, nil
 }
 
 func (d *Database) applyHistoryRevision(ctx context.Context, ddl string) error {

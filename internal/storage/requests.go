@@ -64,13 +64,31 @@ func (r *Requests) Insert(rec history.RequestRecord) error {
 		return err
 	}
 
+	// One transaction for the request row, its rollup delta and the rollup's
+	// revision marker: a crash or rollback leaves all three together, and the
+	// dashboard's next poll sees either the old answer or the new one, never a
+	// half-applied rollup.
+	tx, err := r.db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// A row with this id may already exist (an idempotent import retrying).
+	// INSERT OR REPLACE removes it silently - no DELETE trigger fires for a
+	// REPLACE conflict - so the rollup has to subtract the old row's
+	// contribution explicitly before the replace overwrites it.
+	if err := applyRollupDeltaTx(ctx, tx, rec.ID, -1); err != nil {
+		return err
+	}
+
 	// INSERT OR REPLACE deletes and re-inserts, so a conflict would reset
 	// created_at (pushing the retention cutoff forward) and clear usage_trusted.
 	// No current writer reuses an id - each attempt generates its own - so this
 	// is the idempotent-import hazard to keep in mind rather than a live
 	// defect; the fix would be an ON CONFLICT DO UPDATE listing these columns
 	// explicitly.
-	_, err = r.db.DB().ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT OR REPLACE INTO requests (
 			id, request_id, model, requested_model, provider, scenario, start_time, duration_ms,
 			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens,
@@ -113,8 +131,78 @@ func (r *Requests) Insert(rec history.RequestRecord) error {
 		generationStart, generationDuration, generationOutput,
 		nullIfZero(int64(rec.CandidatePosition)),
 	)
+	if err != nil {
+		return err
+	}
+	// The insert trigger has already advanced history_revision by one inside
+	// this transaction. A rollup that described the previous revision now
+	// describes this one too - if its marker is still there, move it; if it is
+	// missing or was already behind, leave it behind so the next Summary
+	// rebuilds from the request rows. Moving a behind marker would claim a
+	// rollup covers rows it never saw.
+	if err := applyRollupDeltaTx(ctx, tx, rec.ID, 1); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE schema_info SET value = (SELECT CAST(revision AS TEXT) FROM history_revision WHERE id = 1)
+		WHERE key = ? AND value = (SELECT CAST(revision - 1 AS TEXT) FROM history_revision WHERE id = 1)`, summaryRollupMarkerKey); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
-	return err
+// applyRollupDeltaTx adds (sign=1) or removes (sign=-1) one request row's
+// contribution from requests_summary_rollup, reading the row's own columns so
+// the grouping rules stay in one place: provider NULL becomes ”, the two
+// no-choice scenario spellings collapse to "override", the day is
+// DATE(start_time) - UTC, which SQLite computes for an offset spelling too -
+// and the outcome predicate is observedOutcome verbatim. The bucket row is
+// removed when its request count reaches zero so the table holds no ghosts.
+//
+// This is the write-path half of the rollup; the read path (summarize) trusts
+// the table only while its revision marker matches history_revision, so a row
+// that arrived by any other writer (a CLI import, a raw SQL fixture) is picked
+// up by the rebuild instead of being lost here.
+func applyRollupDeltaTx(ctx context.Context, tx *sql.Tx, id string, sign int) error {
+	// Build the delta from the stored row with the same expressions the full
+	// summarize query uses, then upsert it. `sign` scales every column; the
+	// delete-side cleanup uses `requests <= 0` on the bucket keyed by the row.
+	q := `
+		INSERT INTO requests_summary_rollup (model, provider, scenario, day, requests, successes, success_rows,
+			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_rows)
+		SELECT model, COALESCE(provider, ''), ` + scenarioDimension + `, DATE(start_time),
+		       ?1 * 1,
+		       ?1 * CASE WHEN ` + observedOutcome + ` AND success = 1 THEN 1 ELSE 0 END,
+		       ?1 * CASE WHEN ` + observedOutcome + ` AND success IN (0, 1) THEN 1 ELSE 0 END,
+		       ?1 * COALESCE(input_tokens, 0), ?1 * COALESCE(output_tokens, 0),
+		       ?1 * COALESCE(cache_read_tokens, 0), ?1 * COALESCE(cache_creation_tokens, 0),
+		       ?1 * (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)),
+		       ?1 * COALESCE(cost_usd, 0), ?1 * CASE WHEN cost_usd IS NULL THEN 0 ELSE 1 END
+		FROM requests WHERE id = ?2
+		ON CONFLICT(model, provider, scenario, day) DO UPDATE SET
+			requests = requests + excluded.requests,
+			successes = successes + excluded.successes,
+			success_rows = success_rows + excluded.success_rows,
+			input_tokens = input_tokens + excluded.input_tokens,
+			output_tokens = output_tokens + excluded.output_tokens,
+			cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+			cache_creation_tokens = cache_creation_tokens + excluded.cache_creation_tokens,
+			total_tokens = total_tokens + excluded.total_tokens,
+			cost_usd = cost_usd + excluded.cost_usd,
+			cost_rows = cost_rows + excluded.cost_rows
+	`
+	if _, err := tx.ExecContext(ctx, q, sign, id); err != nil {
+		return err
+	}
+	if sign < 0 {
+		// A replaced row leaves its old bucket behind if the key moved; the
+		// upsert above only touches the new key, so prune the old one the same
+		// way: any bucket with no rows left goes away.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM requests_summary_rollup WHERE requests <= 0`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // requestedModelForRecord returns the model to store, or NULL when the client
@@ -330,6 +418,18 @@ func (r *Requests) Summary(ctx context.Context, q RequestQuery) (*RequestSummary
 		return cached, nil
 	}
 
+	if summaryUnfiltered(q) {
+		// The rollup answers this query once it describes the current
+		// revision. A writer outside Requests.Insert (a CLI import, a cost
+		// reconcile, a test's raw SQL) advances the revision without touching
+		// the rollup, so the marker no longer matches and the table is
+		// rebuilt here, once, under the aggregate gate every other caller is
+		// already waiting behind.
+		if err := r.ensureRollup(ctx, revision); err != nil {
+			return nil, err
+		}
+	}
+
 	summary, err := r.summarize(ctx, q)
 	if err != nil {
 		return nil, err
@@ -338,10 +438,34 @@ func (r *Requests) Summary(ctx context.Context, q RequestQuery) (*RequestSummary
 	return summary, nil
 }
 
-func (r *Requests) summarize(ctx context.Context, q RequestQuery) (*RequestSummary, error) {
-	where, args := requestWhere(q)
-
-	rows, err := r.db.DB().QueryContext(ctx, `
+// ensureRollup rebuilds requests_summary_rollup from the request rows when its
+// revision marker does not match the table's current revision. The rebuild is
+// one grouped INSERT ... SELECT - the same query summarize used to run - and
+// rewrites every bucket, so a stale or half-written table is repaired rather
+// than patched.
+func (r *Requests) ensureRollup(ctx context.Context, revision string) error {
+	marker, ok, err := r.db.rollupMarker(ctx)
+	if err != nil {
+		return err
+	}
+	if ok && marker == revision {
+		return nil
+	}
+	// One transaction: a reader never sees the table emptied between the
+	// DELETE and the INSERT, and a crash leaves the old rollup and its marker
+	// intact for the next attempt rather than an empty table with a fresh
+	// marker claiming it is current.
+	tx, err := r.db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM requests_summary_rollup`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO requests_summary_rollup (model, provider, scenario, day, requests, successes, success_rows,
+			input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_rows)
 		SELECT model, COALESCE(provider, ''), `+scenarioDimension+`, DATE(start_time),
 		       COUNT(*),
 		       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND success = 1 THEN 1 ELSE 0 END), 0),
@@ -353,13 +477,82 @@ func (r *Requests) summarize(ctx context.Context, q RequestQuery) (*RequestSumma
 		       COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) +
 		                    COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)), 0),
 		       COALESCE(SUM(cost_usd), 0), COUNT(cost_usd)
-		FROM requests`+where+`
-		GROUP BY 1, 2, 3, 4`, args...)
+		FROM requests
+		GROUP BY 1, 2, 3, 4`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO schema_info (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, summaryRollupMarkerKey, revision); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// summaryUnfiltered reports whether q narrows nothing, so the rollup answers
+// it exactly. Every filter requestWhere understands must be checked here: a
+// filter this misses would read the whole-history rollup and return
+// unfiltered numbers under a filtered heading.
+func summaryUnfiltered(q RequestQuery) bool {
+	return strings.TrimSpace(q.Search) == "" &&
+		strings.TrimSpace(q.Model) == "" &&
+		strings.TrimSpace(q.Provider) == "" &&
+		strings.TrimSpace(q.Scenario) == "" &&
+		strings.TrimSpace(q.Channel) == "" &&
+		q.CostSource == "" &&
+		q.Start == nil && q.End == nil &&
+		q.Success == nil && q.Streaming == nil &&
+		q.MinTokens == 0
+}
+
+func (r *Requests) summarize(ctx context.Context, q RequestQuery) (*RequestSummary, error) {
+	var rows *sql.Rows
+	var err error
+	if summaryUnfiltered(q) {
+		// The rollup holds one row per (model, provider, scenario, day)
+		// bucket with the sums summarize needs, so the whole-history summary
+		// is a ~174-row read instead of a GROUP BY over every request row.
+		// The EXISTS probe keeps the read honest: with the request table
+		// missing (a schema mid-migration) the query fails like the direct
+		// scan would rather than serving a rollup that describes no rows.
+		rows, err = r.db.DB().QueryContext(ctx, `
+			SELECT model, provider, scenario, day,
+			       requests, successes, success_rows,
+			       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+			       total_tokens, cost_usd, cost_rows
+			FROM requests_summary_rollup
+			WHERE requests > 0
+			  AND EXISTS (SELECT 1 FROM requests)
+			ORDER BY model, provider, scenario, day`)
+	} else {
+		where, args := requestWhere(q)
+		rows, err = r.db.DB().QueryContext(ctx, `
+			SELECT model, COALESCE(provider, ''), `+scenarioDimension+`, DATE(start_time),
+			       COUNT(*),
+			       COALESCE(SUM(CASE WHEN `+observedOutcome+` AND success = 1 THEN 1 ELSE 0 END), 0),
+			       COUNT(CASE WHEN `+observedOutcome+` AND success IN (0, 1) THEN 1 END),
+			       COALESCE(SUM(COALESCE(input_tokens, 0)), 0),
+			       COALESCE(SUM(COALESCE(output_tokens, 0)), 0),
+			       COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0),
+			       COALESCE(SUM(COALESCE(cache_creation_tokens, 0)), 0),
+			       COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) +
+			                    COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)), 0),
+			       COALESCE(SUM(cost_usd), 0), COUNT(cost_usd)
+			FROM requests`+where+`
+			GROUP BY 1, 2, 3, 4`, args...)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	return foldSummaryRows(rows)
+}
 
+// foldSummaryRows turns the per-(model, provider, scenario, day) bucket rows -
+// from either the direct GROUP BY or the rollup table, which have the same 14
+// columns - into the RequestSummary the wire returns. Both sources must fold
+// identically, so the fold lives here rather than twice.
+func foldSummaryRows(rows *sql.Rows) (*RequestSummary, error) {
 	models := map[modelGroup]*requestBucket{}
 	providers := map[string]*requestBucket{}
 	scenarios := map[string]*requestBucket{}

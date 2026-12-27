@@ -71,15 +71,23 @@ func (c *CaptureLogger) worker() {
 			if len(data) > maxCapturedEntry {
 				data = data[:maxCapturedEntry]
 			}
-			entry.Data = string(data)
+			entry.raw = data
 		}
 		// Redaction runs here, not in capture(): RedactSensitive parses and
 		// re-encodes the whole (up to 1MB) body into a generic JSON tree,
 		// which measured ~16-25ms per body on the production host and was
 		// paid on the request goroutine once per captured phase. The queue
 		// already holds the body as the request does, and nothing is written
-		// before this step, so deferring it changes no guarantee.
-		entry.Data = redactIfNeeded([]byte(entry.Data), c.storage.config.RedactAPIKeys)
+		// before this step, so deferring it changes no guarantee. The string
+		// conversion lives here too for the same reason: the worker converts
+		// once, for the line it marshals, instead of every Capture* call
+		// copying the body on the request goroutine.
+		body := entry.raw
+		if body == nil && entry.Data != "" {
+			body = []byte(entry.Data)
+		}
+		entry.Data = redactIfNeeded(body, c.storage.config.RedactAPIKeys)
+		entry.raw = nil
 		if err := c.storage.WriteEntry(entry); err != nil {
 			slog.Warn("failed to write capture entry",
 				"error", err,
@@ -109,7 +117,7 @@ func (c *CaptureLogger) capture(phase, requestID, provider string, data []byte) 
 		Phase:     phase,
 		Provider:  provider,
 		RequestID: requestID,
-		Data:      string(data),
+		raw:       data,
 	})
 }
 

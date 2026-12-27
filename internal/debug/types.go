@@ -26,7 +26,12 @@ type CaptureEntry struct {
 	RequestID string    `json:"request_id"`
 	Data      string    `json:"data"`
 
-	// deferred, when set, produces Data on the background worker instead of
+	// raw carries body bytes queued by Capture* until the worker turns them
+	// into Data. Never marshaled. Capture* used to convert to string here,
+	// copying and allocating 0.5-1 MB per phase on the request goroutine.
+	raw []byte
+
+	// deferred, when set, produces raw on the background worker instead of
 	// the request goroutine (see CaptureNormalizedDeferred). Unexported and
 	// omitted from the JSON line.
 	deferred func() ([]byte, error)

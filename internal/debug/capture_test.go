@@ -296,8 +296,11 @@ func TestCaptureDefersRedactionToTheWorker(t *testing.T) {
 	probe := &CaptureLogger{storage: storage, enabled: true, entryChan: make(chan CaptureEntry, 1)}
 	probe.CaptureOriginal("req-raw", data)
 	queued := <-probe.entryChan
-	if !strings.Contains(queued.Data, secret) {
-		t.Fatalf("capture() redacted before queueing; the request goroutine paid for it: %q", queued.Data)
+	// The queued entry holds the raw bytes in raw; Data is filled on the
+	// worker. capture() must not have converted (or redacted) on the request
+	// goroutine: queued.Data stays empty there.
+	if queued.Data != "" || !strings.Contains(string(queued.raw), secret) {
+		t.Fatalf("capture() converted or redacted before queueing; the request goroutine paid for it: Data=%q raw=%q", queued.Data, queued.raw)
 	}
 
 	// End to end: the worker writes the redacted form.

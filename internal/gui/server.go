@@ -4,6 +4,7 @@ package gui
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -332,8 +333,39 @@ func shortHash(data []byte) string {
 // every content change defeats stale edge/CDN caches (e.g. Cloudflare caching
 // app.js for 7 days) without manual purges.
 type hashedAssets struct {
-	index []byte // rendered index.html referencing hashed URLs
-	files map[string][]byte
+	index   []byte // rendered index.html referencing hashed URLs
+	indexGz []byte // gzip of index, built once with the rest
+	files   map[string][]byte
+	// gz holds the gzip encoding of each file, built once at startup: app.js
+	// is ~533 KB of text and compresses to ~1/4. Serving the prebuilt bytes
+	// costs a header check per request instead of compressing on the fly.
+	gz map[string][]byte
+}
+
+func gzipBytes(data []byte) []byte {
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil
+	}
+	if _, err := zw.Write(data); err != nil {
+		return nil
+	}
+	if err := zw.Close(); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+// acceptsGzip reports whether the client's Accept-Encoding allows gzip.
+func acceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		enc, _, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.EqualFold(strings.TrimSpace(enc), "gzip") {
+			return true
+		}
+	}
+	return false
 }
 
 func buildHashedAssets() (*hashedAssets, error) {
@@ -385,6 +417,18 @@ func buildHashedAssets() (*hashedAssets, error) {
 	// directly, so a content-hashed name would just be missed.
 	h.files["favicon.svg"] = faviconSVG
 
+	// Pre-compress the text assets once. The favicon is a 744-byte SVG and
+	// does not benefit.
+	h.gz = map[string][]byte{}
+	for name, data := range h.files {
+		if strings.HasSuffix(name, ".svg") {
+			continue
+		}
+		if z := gzipBytes(data); z != nil {
+			h.gz[name] = z
+		}
+	}
+
 	// Rewrite references in index.html to the hashed names.
 	html := string(indexHTML)
 	html = strings.Replace(html, `href="compiled-tailwind.css"`, `href="`+twName+`"`, 1)
@@ -396,6 +440,7 @@ func buildHashedAssets() (*hashedAssets, error) {
 	uiBadge := `<div id="ui-build" class="ui-build" data-build="` + build + `" title="UI build ` + build + `">UI ` + build + `</div>`
 	html = strings.Replace(html, `<div id="ui-build" class="ui-build" title=""></div>`, uiBadge, 1)
 	h.index = []byte(html)
+	h.indexGz = gzipBytes(h.index)
 
 	return h, nil
 }
@@ -404,6 +449,14 @@ func buildHashedAssets() (*hashedAssets, error) {
 func (h *hashedAssets) serveIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
+	if acceptsGzip(r) {
+		if z := h.indexGz; len(z) > 0 {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Add("Vary", "Accept-Encoding")
+			_, _ = w.Write(z)
+			return
+		}
+	}
 	_, _ = w.Write(h.index)
 }
 
@@ -426,6 +479,12 @@ func (h *hashedAssets) serveHashed(name string, data []byte) http.HandlerFunc {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if z, ok := h.gz[name]; ok && acceptsGzip(r) {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Add("Vary", "Accept-Encoding")
+			_, _ = w.Write(z)
+			return
 		}
 		_, _ = w.Write(data)
 	}

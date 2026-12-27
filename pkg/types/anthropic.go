@@ -2,8 +2,10 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // Anthropic API types for the Messages API.
@@ -78,6 +80,19 @@ type Metadata struct {
 type Message struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+
+	// blocks caches the parsed Content. It is a pointer so that value copies
+	// of Message share one parse; the handler's preprocess loop, routing, the
+	// normalizer and the transformer each call ContentBlocks() on the same
+	// conversation, and re-parsing a 1.5 MB body four times was ~100 ms of a
+	// 150 ms request. raw remembers which Content bytes were parsed so a
+	// reassigned Content (Responses bridge, tests) is re-parsed.
+	blocks *cachedBlocks
+}
+
+type cachedBlocks struct {
+	raw    []byte
+	parsed []ContentBlock
 }
 
 // ContentBlocks parses the message content into content blocks.
@@ -85,20 +100,52 @@ type Message struct {
 //
 //	"content": "hello"
 //	"content": [{"type":"text","text":"hello"}]
+//
+// The parse is cached on the message (see Message.blocks). Each caller gets
+// its own slice header over the shared array so a caller that reorders or
+// overwrites elements (transformMessage clears CacheControl in place) cannot
+// corrupt the cache; block contents are not deep-copied.
 func (m *Message) ContentBlocks() []ContentBlock {
 	if len(m.Content) == 0 {
 		return nil
 	}
+	c := m.blocks
+	if c == nil || !sameContentBytes(c.raw, m.Content) {
+		parsed := parseContentBlocks(m.Content)
+		// Remember the bytes we parsed: json.Unmarshal replaced m.Content with
+		// a fresh slice, so it cannot change under the cache.
+		c = &cachedBlocks{raw: m.Content, parsed: parsed}
+		m.blocks = c
+	}
+	if c.parsed == nil {
+		return nil
+	}
+	return slices.Clone(c.parsed)
+}
 
+// sameContentBytes reports whether two raw JSON values are the same bytes.
+// Identity is enough in practice (the same slice is passed around); the byte
+// compare only matters when a caller assigned an equal copy.
+func sameContentBytes(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	return &a[0] == &b[0] || bytes.Equal(a, b)
+}
+
+func parseContentBlocks(content json.RawMessage) []ContentBlock {
 	// Try string first
 	var s string
-	if err := json.Unmarshal(m.Content, &s); err == nil {
+	if err := json.Unmarshal(content, &s); err == nil {
 		return []ContentBlock{{Type: "text", Text: s}}
 	}
 
 	// Try array of content blocks
 	var blocks []ContentBlock
-	if err := json.Unmarshal(m.Content, &blocks); err == nil {
+	if err := json.Unmarshal(content, &blocks); err == nil {
 		return blocks
 	}
 

@@ -609,10 +609,13 @@ func (h *MessagesHandler) HandleMessages(w http.ResponseWriter, r *http.Request)
 	requestID := w.Header().Get("X-Request-ID")
 
 	// Read the raw request body with a size limit to prevent memory exhaustion.
+	// Read straight into one buffer: the previous Decoder.Decode(&rawBody)
+	// grew a buffer, copied it into the RawMessage and then Unmarshal parsed
+	// it again - three full-size copies and an extra 1-1.5 MB allocation per
+	// request. Unmarshal once, straight from the bytes on the wire.
 	const maxBodySize = 104857600 // 100 MB
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodySize)
-	var rawBody json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&rawBody); err != nil {
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodySize))
+	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			h.sendError(w, http.StatusRequestEntityTooLarge, "request body too large", err)
@@ -1625,22 +1628,24 @@ func firstByteDuration(at, start time.Time) time.Duration {
 
 // extractTextFromBlocks extracts plain text from Anthropic content blocks.
 func extractTextFromBlocks(blocks []types.ContentBlock) string {
-	var content string
+	var content strings.Builder
 	for _, block := range blocks {
 		switch block.Type {
 		case "text":
-			content += block.Text
+			content.WriteString(block.Text)
 		case "tool_use":
-			content += fmt.Sprintf("[Tool Use: %s]", block.Name)
+			content.WriteString("[Tool Use: ")
+			content.WriteString(block.Name)
+			content.WriteByte(']')
 		case "tool_result":
-			content += block.TextContent()
+			content.WriteString(block.TextContent())
 		case "thinking":
 			// Skip thinking blocks for text extraction
 		case "image":
-			content += "[Image]"
+			content.WriteString("[Image]")
 		}
 	}
-	return content
+	return content.String()
 }
 
 func imageHashesFromBlocks(blocks []types.ContentBlock) []string {

@@ -399,3 +399,36 @@ func TestContentBlock_TextContent(t *testing.T) {
 		})
 	}
 }
+
+func TestMessage_ContentBlocksCacheInvalidatesOnContentChange(t *testing.T) {
+	m := Message{Role: "user", Content: json.RawMessage(`"first"`)}
+	if got := m.ContentBlocks(); len(got) != 1 || got[0].Text != "first" {
+		t.Fatalf("first parse = %+v", got)
+	}
+	m.Content = json.RawMessage(`[{"type":"text","text":"second"}]`)
+	if got := m.ContentBlocks(); len(got) != 1 || got[0].Text != "second" {
+		t.Fatalf("stale cache after Content change: %+v", got)
+	}
+	cp := m
+	if got := cp.ContentBlocks(); len(got) != 1 || got[0].Text != "second" {
+		t.Fatalf("copy lost cache or data: %+v", got)
+	}
+	// Mutating a returned slice must not leak into the cache.
+	cp.ContentBlocks()[0].Text = "mutated"
+	if got := m.ContentBlocks(); got[0].Text != "second" {
+		t.Fatalf("cache aliased returned blocks: %+v", got)
+	}
+}
+
+func TestMessage_ContentBlocksCopySharesParse(t *testing.T) {
+	src := Message{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"hello"}]`)}
+	if src.ContentBlocks() == nil {
+		t.Fatal("expected blocks")
+	}
+	cp := src
+	// A value copy must reuse the cached parse (the cache lives behind the
+	// pointer, so both share one cachedBlocks) instead of re-parsing.
+	if cp.ContentBlocks()[0].Text != "hello" || cp.blocks != src.blocks {
+		t.Fatal("value copy did not share the cached parse")
+	}
+}

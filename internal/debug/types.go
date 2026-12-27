@@ -25,6 +25,11 @@ type CaptureEntry struct {
 	Provider  string    `json:"provider"`
 	RequestID string    `json:"request_id"`
 	Data      string    `json:"data"`
+
+	// deferred, when set, produces Data on the background worker instead of
+	// the request goroutine (see CaptureNormalizedDeferred). Unexported and
+	// omitted from the JSON line.
+	deferred func() ([]byte, error)
 }
 
 // RedactSensitive redacts sensitive fields (api_key, api-key, authorization) from JSON data.

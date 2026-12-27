@@ -328,3 +328,54 @@ func TestCaptureDefersRedactionToTheWorker(t *testing.T) {
 		t.Fatalf("capture file lacks the redaction placeholder: %s", content)
 	}
 }
+
+// The normalized phase's body is built on the worker, not the request
+// goroutine, and the built bytes are what reaches the file.
+func TestCaptureNormalizedDeferredBuildsOnWorker(t *testing.T) {
+	// Called without a worker: the build function must not have run yet.
+	probe := &CaptureLogger{storage: &Storage{config: config.DebugCapture{Enabled: true}}, enabled: true, entryChan: make(chan CaptureEntry, 1)}
+	built := false
+	probe.CaptureNormalizedDeferred("req-pending", "workbuddy", func() ([]byte, error) {
+		built = true
+		return []byte(`{"model":"m"}`), nil
+	})
+	if built {
+		t.Fatal("build ran on the caller's goroutine; the request path paid for normalization")
+	}
+	queued := <-probe.entryChan
+	if queued.deferred == nil {
+		t.Fatal("deferred entry lost its build function")
+	}
+
+	dir := t.TempDir()
+	cfg := config.DebugCapture{Enabled: true, Directory: dir, MaxFiles: 10}
+	storage, err := NewStorage(cfg)
+	if err != nil {
+		t.Fatalf("NewStorage() error = %v", err)
+	}
+	defer func() { _ = storage.Close() }()
+	logger := NewCaptureLogger(storage, true)
+	logger.CaptureNormalizedDeferred("req-built", "workbuddy", func() ([]byte, error) {
+		return []byte(`{"model":"built-on-worker"}`), nil
+	})
+	logger.CaptureNormalizedDeferred("req-broken", "workbuddy", func() ([]byte, error) {
+		return nil, os.ErrInvalid
+	})
+	if err := logger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no capture file written: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "built-on-worker") {
+		t.Fatalf("deferred body not written: %s", content)
+	}
+	if strings.Contains(string(content), "req-broken") {
+		t.Fatalf("a failed build wrote an entry: %s", content)
+	}
+}

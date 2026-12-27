@@ -54,6 +54,25 @@ func (c *CaptureLogger) worker() {
 	defer c.wg.Done()
 
 	for entry := range c.entryChan {
+		// A deferred body is built here, not on the request goroutine:
+		// normalization walks every message and re-marshals the whole
+		// conversation (~30ms per ~1MB request on the production host), and
+		// this phase exists only for debugging.
+		if entry.deferred != nil {
+			data, err := entry.deferred()
+			if err != nil {
+				slog.Warn("failed to build deferred capture entry",
+					"error", err,
+					"request_id", entry.RequestID,
+					"phase", entry.Phase,
+				)
+				continue
+			}
+			if len(data) > maxCapturedEntry {
+				data = data[:maxCapturedEntry]
+			}
+			entry.Data = string(data)
+		}
 		// Redaction runs here, not in capture(): RedactSensitive parses and
 		// re-encodes the whole (up to 1MB) body into a generic JSON tree,
 		// which measured ~16-25ms per body on the production host and was
@@ -102,6 +121,25 @@ func (c *CaptureLogger) CaptureOriginal(requestID string, data []byte) {
 // CaptureNormalized captures the request after normalization to the internal format.
 func (c *CaptureLogger) CaptureNormalized(requestID, provider string, data []byte) {
 	c.capture(PhaseNormalized, requestID, provider, data)
+}
+
+// CaptureNormalizedDeferred queues the normalized phase with its body built on
+// the background worker: build returns the JSON to store, or an error to skip
+// the entry. Normalizing and marshaling a long conversation costs tens of
+// milliseconds on the request goroutine, and this phase is debug-only, so the
+// encoder runs where the write already happens. build must only read state
+// that will not change after this call returns.
+func (c *CaptureLogger) CaptureNormalizedDeferred(requestID, provider string, build func() ([]byte, error)) {
+	if c == nil || !c.enabled || build == nil {
+		return
+	}
+	c.sendEntry(CaptureEntry{
+		Timestamp: time.Now(),
+		Phase:     PhaseNormalized,
+		Provider:  provider,
+		RequestID: requestID,
+		deferred:  build,
+	})
 }
 
 // CaptureUpstreamRequest captures the request as sent to the upstream provider.

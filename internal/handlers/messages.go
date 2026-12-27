@@ -740,12 +740,15 @@ func (h *MessagesHandler) HandleMessages(w http.ResponseWriter, r *http.Request)
 	h.publishStatus(requestID, isStreaming, routeResult.Scenario, modelChain, tokenCount, skipped)
 
 	// The normalized form exists only for the debug capture; providers consume
-	// the Anthropic request directly.
+	// the Anthropic request directly. Normalizing a long conversation and
+	// marshaling it costs tens of milliseconds, so the capture worker builds
+	// it after the request goroutine has moved on.
 	if h.captureLogger != nil && len(modelChain) > 0 {
-		normalized := core.NormalizeRequest(&anthropicReq)
-		normalized.Stream = isStreaming
-		data, _ := json.Marshal(normalized)
-		h.captureLogger.CaptureNormalized(requestID, modelChain[0].Provider, data)
+		h.captureLogger.CaptureNormalizedDeferred(requestID, modelChain[0].Provider, func() ([]byte, error) {
+			normalized := core.NormalizeRequest(&anthropicReq)
+			normalized.Stream = isStreaming
+			return json.Marshal(normalized)
+		})
 	}
 
 	if isStreaming {

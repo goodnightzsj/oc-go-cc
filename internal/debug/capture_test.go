@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -278,5 +279,52 @@ func TestRedactIfNeeded(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Redaction is the worker's job, not the request goroutine's: encoding a large
+// body into a generic JSON tree measured ~16-25ms per captured phase on the
+// production host. The queued entry therefore still carries the raw bytes,
+// and the file written by the worker carries the redacted ones.
+func TestCaptureDefersRedactionToTheWorker(t *testing.T) {
+	const secret = "sk-live-should-not-be-written-0123456789"
+	data := []byte(`{"api_key":"` + secret + `","model":"m"}`)
+
+	// Queue without a worker: what capture() hands over is what the request
+	// goroutine pays for.
+	storage := &Storage{config: config.DebugCapture{Enabled: true, RedactAPIKeys: true}}
+	probe := &CaptureLogger{storage: storage, enabled: true, entryChan: make(chan CaptureEntry, 1)}
+	probe.CaptureOriginal("req-raw", data)
+	queued := <-probe.entryChan
+	if !strings.Contains(queued.Data, secret) {
+		t.Fatalf("capture() redacted before queueing; the request goroutine paid for it: %q", queued.Data)
+	}
+
+	// End to end: the worker writes the redacted form.
+	dir := t.TempDir()
+	cfg := config.DebugCapture{Enabled: true, Directory: dir, MaxFiles: 10, RedactAPIKeys: true}
+	realStorage, err := NewStorage(cfg)
+	if err != nil {
+		t.Fatalf("NewStorage() error = %v", err)
+	}
+	defer func() { _ = realStorage.Close() }()
+	logger := NewCaptureLogger(realStorage, true)
+	logger.CaptureOriginal("req-redacted", data)
+	if err := logger.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no capture file written: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(content), secret) {
+		t.Fatalf("capture file kept the API key: %s", content)
+	}
+	if !strings.Contains(string(content), "[REDACTED]") {
+		t.Fatalf("capture file lacks the redaction placeholder: %s", content)
 	}
 }

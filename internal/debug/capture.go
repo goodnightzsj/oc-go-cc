@@ -48,11 +48,19 @@ func NewCaptureLogger(storage *Storage, enabled bool) *CaptureLogger {
 const maxCapturedEntry = 1 << 20
 
 // worker is the background goroutine that processes capture entries.
-// It reads from entryChan and writes to storage until the channel is closed.
+// It reads from entryChan, redacts and writes to storage until the channel
+// is closed.
 func (c *CaptureLogger) worker() {
 	defer c.wg.Done()
 
 	for entry := range c.entryChan {
+		// Redaction runs here, not in capture(): RedactSensitive parses and
+		// re-encodes the whole (up to 1MB) body into a generic JSON tree,
+		// which measured ~16-25ms per body on the production host and was
+		// paid on the request goroutine once per captured phase. The queue
+		// already holds the body as the request does, and nothing is written
+		// before this step, so deferring it changes no guarantee.
+		entry.Data = redactIfNeeded([]byte(entry.Data), c.storage.config.RedactAPIKeys)
 		if err := c.storage.WriteEntry(entry); err != nil {
 			slog.Warn("failed to write capture entry",
 				"error", err,
@@ -82,7 +90,7 @@ func (c *CaptureLogger) capture(phase, requestID, provider string, data []byte) 
 		Phase:     phase,
 		Provider:  provider,
 		RequestID: requestID,
-		Data:      redactIfNeeded(data, c.storage.config.RedactAPIKeys),
+		Data:      string(data),
 	})
 }
 

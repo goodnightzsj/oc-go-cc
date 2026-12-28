@@ -1,8 +1,8 @@
 diff --git a/cmd/server/config.go b/cmd/server/config.go
-index e42e4a3..5bd2258 100644
+index b2a3637..ac8c659 100644
 --- a/cmd/server/config.go
 +++ b/cmd/server/config.go
-@@ -273,6 +273,15 @@ type Config struct {
+@@ -277,6 +277,15 @@ type Config struct {
  		BillingBase string `json:"billing_base"`
  	} `json:"global"`
  
@@ -19,10 +19,10 @@ index e42e4a3..5bd2258 100644
  		// ChatBase 国内版 chat/模型目录上游 base 覆盖；空 = 回落内置默认
  		// https://www.workbuddy.cn（internal/upstream.New 的 ChatBaseCN，官方桌面端
 diff --git a/cmd/server/main.go b/cmd/server/main.go
-index 0b0a510..6b78ecf 100644
+index 4063bed..490fab8 100644
 --- a/cmd/server/main.go
 +++ b/cmd/server/main.go
-@@ -290,6 +290,12 @@ func main() {
+@@ -291,6 +291,12 @@ func main() {
  		log.Fatalf("proxy pool: %v", err)
  	}
  	defer proxies.Close()
@@ -35,9 +35,9 @@ index 0b0a510..6b78ecf 100644
  	proxies.SetTLSOver(up.TLSOver) // 经代理的 HTTPS 与直连同一指纹、同一请求头顺序
  	// 出口画像（国家 / 住宅或机房 / ISP）：缺省关闭，打开后随健康探测经该代理顺手查，不参与选号。
  	proxies.SetExitLookup(cfg.Features.ProxyExitLookup)
-@@ -1342,6 +1348,9 @@ func restartRequiredFields(current, next *Config) []string {
- 	changed("upstream.device_token", current.Upstream.DeviceToken, next.Upstream.DeviceToken)
- 	changed("upstream.device_token_file", current.Upstream.DeviceTokenFile, next.Upstream.DeviceTokenFile)
+@@ -1407,6 +1413,9 @@ func restartRequiredFields(current, next *Config) []string {
+ 	changed("upstream.cli_version", current.Upstream.CliVersion, next.Upstream.CliVersion)
+ 	changed("upstream.client_name", current.Upstream.ClientName, next.Upstream.ClientName)
  	changed("upstream.passthrough_ip", current.Upstream.PassthroughIP, next.Upstream.PassthroughIP)
 +	// resin 只在装配期写进两个 Transport 的 Proxy 函数与已建好的派生池
 +	// （见 installResinExit），保存后不重启就等于没改。
@@ -255,10 +255,10 @@ index 0000000..f05de4e
 +	}
 +}
 diff --git a/config.example.json b/config.example.json
-index 969812b..3c0c1e0 100644
+index c229dc4..d3977af 100644
 --- a/config.example.json
 +++ b/config.example.json
-@@ -83,6 +83,12 @@
+@@ -84,6 +84,12 @@
      "billing_base": "",
      "billing_fallback": []
    },

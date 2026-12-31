@@ -127,19 +127,28 @@ func validateCatalog(catalog *Catalog) error {
 	}
 
 	var toDelete []string
+	unknownProviders := map[string]int{}
 	for key := range catalog.Models {
 		provider := ProviderFromModelKey(key)
 		if provider == "" {
 			return fmt.Errorf("model key %q does not include a provider prefix (expected format: provider/model)", key)
 		}
 		if _, ok := catalog.Providers[provider]; !ok {
-			slog.Warn("skipping model with unknown provider", "model", key, "provider", provider)
+			unknownProviders[provider]++
 			toDelete = append(toDelete, key)
 		}
 	}
 
 	for _, key := range toDelete {
 		delete(catalog.Models, key)
+	}
+
+	// One summary line rather than one per model: models.dev ships ~200 models
+	// whose provider it does not list, and a warning each turned every catalog
+	// refresh into a 195-line burst that buried real warnings.
+	if len(toDelete) > 0 {
+		slog.Warn("skipping models with unknown provider",
+			"count", len(toDelete), "providers", len(unknownProviders))
 	}
 
 	if len(toDelete) > 0 && len(catalog.Models) == 0 {

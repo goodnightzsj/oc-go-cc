@@ -1,10 +1,13 @@
 package catalog
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -176,4 +179,38 @@ func containsSubstringHelper(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// A catalog with many models under an unlisted provider is normal for
+// models.dev; the summary must stay one warning instead of one per model.
+func TestLoad_UnknownProvidersWarnOnce(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	defer slog.SetDefault(prev)
+
+	path := writeTempCatalog(t, Catalog{
+		Providers: map[string]Provider{"known": {Name: "known"}},
+		Models: map[string]Model{
+			"known/ok":   {ID: "known/ok"},
+			"ghost/m1":   {ID: "ghost/m1"},
+			"ghost/m2":   {ID: "ghost/m2"},
+			"phantom/m3": {ID: "phantom/m3"},
+		},
+	})
+
+	idx, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, ok := idx.Models["ghost/m1"]; ok {
+		t.Fatal("unknown-provider model must be dropped")
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("want 1 warning line, got %d: %q", len(lines), buf.String())
+	}
+	if !strings.Contains(lines[0], "count=3") || !strings.Contains(lines[0], "providers=2") {
+		t.Fatalf("warning missing totals: %q", lines[0])
+	}
 }
